@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signing in · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through SSH keys, turning off password login, machine-made passwords, and the user and group numbers sudo uses.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html" aria-current="page">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 01</p>
+      <p class="chapter-kicker">Chapter 01 · SSH, passwords, and sudo</p>
+      <h1>Signing in</h1>
+      <p class="deck">Give SSH a key, stop it from accepting a password, and meet the user and group numbers the next chapter finds stored on every file.</p>
+      <ul class="chapter-meta">
+        <li>About 60 minutes to read</li>
+        <li>A terminal and <code>sudo</code></li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#keep-a-way-back-in">Keep a way back in</a></li>
+          <li><a href="#install-the-server">Install the server</a></li>
+          <li><a href="#make-a-key">Make a key</a></li>
+          <li><a href="#install-the-public-key">Install the public key</a></li>
+          <li><a href="#prove-the-key">Prove the key works</a></li>
+          <li><a href="#open-the-new-port">Open the new port</a></li>
+          <li><a href="#turn-off-passwords">Turn off passwords and move the port</a></li>
+          <li><a href="#reload-and-test">Reload and test</a></li>
+          <li><a href="#remember-the-port">Remember the port</a></li>
+          <li><a href="#if-the-new-login-fails">If the new login fails</a></li>
+          <li><a href="#passwords">Passwords</a></li>
+          <li><a href="#generator">A generator on this page</a></li>
+          <li><a href="#users-groups-sudo">Users, groups, and sudo</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Create an SSH key and log in with it.</li>
+            <li>Turn off password and keyboard-interactive login on the SSH server.</li>
+            <li>Move SSH off port 22, after the firewall already allows the new port.</li>
+            <li>See why a password should be drawn by a generator, and use the one on this page.</li>
+            <li>Read your user id, your groups, and what <code>sudo</code> will let you run.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. A personal computer or a virtual machine is the right place. In the commands below, <code>ada</code> is the account name on the server and <code>server</code> is either <code>localhost</code> or the server’s address. Type the real values. The shell does not treat those two words as variables.</p>
+        <p>The example port is <code>48222</code>. Pick your own unused port from 1024 through 65535 and use that number in every file and every command. <code>2222</code> is a popular substitute for 22, which is a reason to choose something less obvious.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p><a href="https://man.openbsd.org/sshd" target="_blank" rel="noopener noreferrer">SSH</a> is a way to open a shell on another machine, or on this one, over the network. The server program is <code>sshd</code>. The client is the <code>ssh</code> you type.</p>
+        <p>A key comes in two files. The private key stays on the client, in your <code>~/.ssh</code> directory. The public key is the matching file whose name ends in <code>.pub</code>, and that is the file the server stores. A login proves the client holds the private key that pairs with a public key the server already has. The passphrase you type to unlock the private key is asked by your own computer, before the server is involved.</p>
+        <p class="pull">The key proves you hold a file. A password proves you remember a string.</p>
+        <p>Password authentication on SSH is a different switch from the password on the Unix account. Turning the SSH switch off leaves the account password in place. The login screen on the machine, and <code>sudo</code>, still ask for it.</p>
+        <div class="compare">
+          <article>
+            <h3>SSH after this chapter</h3>
+            <p>The server accepts a key. It refuses a password and a keyboard challenge, and it listens on the port you chose.</p>
+          </article>
+          <article>
+            <h3>The account password</h3>
+            <p>Still stored for the account. Sitting at the machine, and running <code>sudo</code>, both use it.</p>
+          </article>
+        </div>
+
+        <h2 id="keep-a-way-back-in">Keep a way back in</h2>
+        <div class="note stop">
+          <p class="note-label">Leave one working session open</p>
+          <p>A wrong SSH setting can refuse the next login. Keep a session that already works until a new login has succeeded. On a desktop, that session is a local terminal. On a remote server, it is the SSH window you already have. Use a second terminal for the tests. The provider’s web console, or a keyboard attached to the machine, is the way back in if both network logins fail.</p>
+        </div>
+        <p>Change the firewall before you change the port. A server that moved to <code>48222</code> while the firewall still allows only <code>22</code> is quiet from the outside, and the old session is the only one left.</p>
+
+        <h2 id="install-the-server">Install the server</h2>
+        <p>Skip this if <code>ssh ada@server</code> already reaches the machine you are configuring. A desktop often has the client and no server. On Ubuntu, Debian, and Linux Mint the server package is:</p>
+        <figure class="cmd">
+          <figcaption>Install the OpenSSH server. <code>sudo</code> asks for your password and does not echo it.</figcaption>
+          <pre><code>sudo apt update
+sudo apt install openssh-server</code></pre>
+        </figure>
+        <p>Ubuntu 22.10 and later start SSH through a systemd socket. The socket listens, and <code>sshd</code> starts when a connection arrives. Check both units. On a current Ubuntu install you want <code>active</code> from the socket.</p>
+        <figure class="cmd">
+          <figcaption>See whether the socket or the always-on service is the one listening.</figcaption>
+          <pre><code>systemctl is-active ssh.socket
+systemctl is-active ssh</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>A current Ubuntu desktop or server after install. The service stays inactive until someone connects.</figcaption>
+          <pre><code>active
+inactive</code></pre>
+        </figure>
+        <p>On Fedora and openSUSE the unit is usually <code>sshd</code>, and the install commands are <code>sudo dnf install openssh-server</code> and <code>sudo zypper install openssh</code>. The rest of this chapter writes the same SSH settings. Where a command names the <code>ssh</code> unit, use <code>sshd</code> on those systems.</p>
+
+        <h2 id="make-a-key">Make a key</h2>
+        <p>Run this on the client, which may be the same machine. <code>-t ed25519</code> chooses the key type. Current OpenSSH also uses Ed25519 when <code>ssh-keygen</code> is run with no arguments. The <a href="https://man.openbsd.org/ssh-keygen" target="_blank" rel="noopener noreferrer"><code>ssh-keygen</code> manual</a> describes the passphrase prompt.</p>
+        <figure class="cmd">
+          <figcaption>Create a key. Press Enter to accept the default file name. Then type a passphrase.</figcaption>
+          <pre><code>ssh-keygen -t ed25519</code></pre>
+        </figure>
+        <p>The default private key is <code>~/.ssh/id_ed25519</code>. The public key is <code>~/.ssh/id_ed25519.pub</code>. An empty passphrase means anyone who copies the private file can use it. Set one.</p>
+        <div class="note careful">
+          <p class="note-label">Save the passphrase before you depend on the key</p>
+          <p>The <code>ssh-keygen</code> manual notes that ordinary English is a weak passphrase, on the order of one or two bits per character. A sentence you invented is easy to type and easier to guess than its length suggests. The generator later on this page can make the passphrase. Put that passphrase in a password manager before you close the terminal. A key whose passphrase you neither remember nor stored will not let you in.</p>
+        </div>
+        <figure class="cmd">
+          <figcaption>The private key is readable by you alone. The public key is the shorter file.</figcaption>
+          <pre><code>ls -ld ~/.ssh ~/.ssh/id_ed25519 ~/.ssh/id_ed25519.pub</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Modes you want. Names and dates will differ.</figcaption>
+          <pre><code>drwx------ 2 ada ada 4096 Nov 22 10:00 /home/ada/.ssh
+-rw------- 1 ada ada  411 Nov 22 10:00 /home/ada/.ssh/id_ed25519
+-rw-r--r-- 1 ada ada  101 Nov 22 10:00 /home/ada/.ssh/id_ed25519.pub</code></pre>
+        </figure>
+        <p>If a mode is looser, tighten it. SSH ignores a private key that other people can read.</p>
+        <figure class="cmd">
+          <figcaption>Owner-only directory, owner-only private key.</figcaption>
+          <pre><code>chmod 700 ~/.ssh
+chmod 600 ~/.ssh/id_ed25519</code></pre>
+        </figure>
+        <p>The private key stays on the client. It does not go on the server, into email, or into this site’s repository.</p>
+
+        <h2 id="install-the-public-key">Install the public key</h2>
+        <p>Do this while password login still works. <code>ssh-copy-id</code> appends the public key to <code>~/.ssh/authorized_keys</code> on the server and sets the file mode. The manual is <a href="https://manpages.ubuntu.com/manpages/noble/en/man1/ssh-copy-id.1.html" target="_blank" rel="noopener noreferrer"><code>ssh-copy-id</code></a>.</p>
+        <figure class="cmd">
+          <figcaption>Copy the public key. The password it asks for is the account password on the server, this one time.</figcaption>
+          <pre><code>ssh-copy-id -i ~/.ssh/id_ed25519.pub ada@server</code></pre>
+        </figure>
+        <p>On the server, the directory <code>~/.ssh</code> should be mode <code>700</code> and <code>authorized_keys</code> mode <code>600</code>. Your home directory should not be writable by the group or by everyone. <code>ssh-copy-id</code> handles the key file. If a later login says the key was refused, those modes are the first place to look.</p>
+        <figure class="cmd">
+          <figcaption>Run on the server. One public key occupies one line.</figcaption>
+          <pre><code>ls -ld ~ ~/.ssh ~/.ssh/authorized_keys
+wc -l ~/.ssh/authorized_keys</code></pre>
+        </figure>
+
+        <h2 id="prove-the-key">Prove the key works</h2>
+        <p>From the second terminal, ask for a public-key login and refuse a password fallback. This has to open a shell before you change the server. The passphrase prompt, if you get one, is the client unlocking <code>id_ed25519</code>.</p>
+        <figure class="cmd">
+          <figcaption>A login that can succeed only with the key.</figcaption>
+          <pre><code>ssh -o PreferredAuthentications=publickey -o PasswordAuthentication=no ada@server</code></pre>
+        </figure>
+        <div class="note stop">
+          <p class="note-label">Stop if this shell does not open</p>
+          <p>Fix the key first. Turning off passwords before this command works is how people lock themselves out. Leave the original session open, read <code>~/.ssh/authorized_keys</code> on the server, and try the copy again.</p>
+        </div>
+        <p>You can close this test shell. Keep the original session.</p>
+
+        <h2 id="open-the-new-port">Open the new port</h2>
+        <p>Confirm the port you picked is free. <code>ss</code> prints a header even when nothing is listening. A header and no further lines means the port is free. A second line means pick another number and use it everywhere below.</p>
+        <figure class="cmd">
+          <figcaption>Look for listeners on the example port. Substitute yours.</figcaption>
+          <pre><code>ss -tln sport = :48222</code></pre>
+        </figure>
+        <p>If the uncomplicated firewall is installed, ask it before you assume it is off.</p>
+        <figure class="cmd">
+          <figcaption>Inactive means this step is finished. Active means add the new port now.</figcaption>
+          <pre><code>sudo ufw status</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>A machine with no firewall rules in force.</figcaption>
+          <pre><code>Status: inactive</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Run this only when the status was active. Do it before the SSH restart.</figcaption>
+          <pre><code>sudo ufw allow 48222/tcp comment 'ssh'</code></pre>
+        </figure>
+        <p>The OpenSSH application profile still allows port 22. Leave that rule until a login on the new port has worked. <code>sudo ufw status numbered</code> shows the numbers you would delete later. <a href="using-ufw.html">Using UFW</a>, after AppArmor, explains that profile, and the difference between a silent drop and a refusal. Finish the login on this page first.</p>
+        <p>On a machine using firewalld, which is common on Fedora, the matching early step is:</p>
+        <figure class="cmd">
+          <figcaption>firewalld only. Add the port, then reload. Remove the <code>ssh</code> service, which is port 22, after the test login.</figcaption>
+          <pre><code>sudo firewall-cmd --permanent --add-port=48222/tcp
+sudo firewall-cmd --reload</code></pre>
+        </figure>
+        <p>A hand-written packet filter needs the same order: allow the new port, restart SSH, test, then drop port 22. The rule syntax belongs to that ruleset.</p>
+
+        <h2 id="turn-off-passwords">Turn off passwords and move the port</h2>
+        <p>Ubuntu reads <code>/etc/ssh/sshd_config.d/*.conf</code> from the top of <code>sshd_config</code>, in lexical order. For most keywords the first value wins, which is the rule in the <a href="https://man.openbsd.org/sshd_config" target="_blank" rel="noopener noreferrer"><code>sshd_config</code> manual</a>. A file named <code>00-local.conf</code> is read before <code>50-cloud-init.conf</code>. Cloud images often set <code>PasswordAuthentication yes</code> in that later file, and cloud-init may rewrite it, so editing the later file or the main file is a change that can quietly lose.</p>
+        <p><code>Port</code> is an exception to first-value-wins. Every <code>Port</code> line adds a listener. The stock file ships with <code>#Port 22</code> commented out, so one <code>Port</code> line in your drop-in is the only port in the configuration. If a later check lists two ports, some other file also set <code>Port</code>.</p>
+        <p><code>KbdInteractiveAuthentication</code> is the current name for keyboard-interactive login, the challenge-and-response path. <code>ChallengeResponseAuthentication</code> is the old name. OpenSSH still accepts the old name as an alias. This chapter sets the current keyword. <code>AuthenticationMethods publickey</code> means a login needs the key, which also covers a later file that turns a password method back on for everyone. A <code>Match</code> block can still override that for one user. The effective-config check below is how you see the result.</p>
+        <figure class="cmd">
+          <figcaption>Write the drop-in. The quoted <code>'EOF'</code> copies the lines as they are. Change <code>48222</code> if you picked another port.</figcaption>
+          <pre><code>sudo tee /etc/ssh/sshd_config.d/00-local.conf &gt;/dev/null &lt;&lt;'EOF'
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+Port 48222
+EOF</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Parse the configuration, then print the values that are actually in force.</figcaption>
+          <pre><code>sudo sshd -t
+sudo sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|pubkeyauthentication|authenticationmethods) '</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>What you want before the restart. One port, passwords off, public keys required.</figcaption>
+          <pre><code>port 48222
+pubkeyauthentication yes
+passwordauthentication no
+kbdinteractiveauthentication no
+authenticationmethods publickey</code></pre>
+        </figure>
+        <p>If <code>sshd -t</code> says the privilege-separation directory is missing, create it and parse again. The directory is empty and mode <code>0755</code>.</p>
+        <figure class="cmd">
+          <figcaption>Only if the parse complained about <code>/run/sshd</code>.</figcaption>
+          <pre><code>sudo mkdir -p -m 0755 /run/sshd
+sudo sshd -t</code></pre>
+        </figure>
+        <p>Leave <code>UsePAM</code> as the distribution set it. PAM still runs account and session setup for a key login. The lines in the drop-in are what decide the login method.</p>
+
+        <h2 id="reload-and-test">Reload and test</h2>
+        <p>On Ubuntu 24.04 and later, with socket activation, a <code>Port</code> line is picked up by a generator when systemd reloads. The generator writes the listen addresses, including IPv4 and IPv6, and an empty <code>ListenStream=</code> that clears the previous port. Ubuntu’s packaged <code>sshd_config</code> says to regenerate the socket after a port change. The <a href="https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189" target="_blank" rel="noopener noreferrer">Ubuntu note on socket activation</a> is the history: since 22.10 the socket is the default, and since 24.04 the port comes from <code>sshd_config</code> through that generator.</p>
+        <figure class="cmd">
+          <figcaption>Use this pair when <code>ssh.socket</code> reported <code>active</code>.</figcaption>
+          <pre><code>sudo systemctl daemon-reload
+sudo systemctl restart ssh.socket</code></pre>
+        </figure>
+        <p>When the socket is <code>inactive</code>, <code>sshd</code> is listening on its own and a reload of the service is the matching step. Ubuntu and Debian call the unit <code>ssh</code>. Fedora and openSUSE call it <code>sshd</code>.</p>
+        <figure class="cmd">
+          <figcaption>Use this when the socket is inactive. Swap in <code>sshd</code> on Fedora and openSUSE.</figcaption>
+          <pre><code>sudo sshd -t &amp;&amp; sudo systemctl reload ssh</code></pre>
+        </figure>
+        <p>Do not edit the unit file shipped under <code>/usr/lib</code> or <code>/lib</code>. A package update replaces it. A hand-written <code>ListenStream=48222</code> with no address can also bind IPv6 only, because the Ubuntu socket sets <code>BindIPv6Only=ipv6-only</code>. Prefer the <code>Port</code> line and the generator.</p>
+        <figure class="cmd">
+          <figcaption>The new port should appear. With the socket active, the process is systemd.</figcaption>
+          <pre><code>sudo ss -tlnp sport = :48222
+systemctl cat ssh.socket | sed -n '/addresses.conf/,+8p'</code></pre>
+        </figure>
+        <p>From the second terminal, on the machine you will actually connect from, log in on the new port. Leave the original session open until this shell appears.</p>
+        <figure class="cmd">
+          <figcaption>The real test. A passphrase prompt here is the key, and it is success.</figcaption>
+          <pre><code>ssh -p 48222 -o PreferredAuthentications=publickey -o PasswordAuthentication=no ada@server</code></pre>
+        </figure>
+        <p>After that login works, remove port 22 from the firewall. With ufw, <code>sudo ufw status numbered</code> and <code>sudo ufw delete N</code>, where <code>N</code> is the rule whose port is 22. With firewalld, <code>sudo firewall-cmd --permanent --remove-service=ssh</code> and a reload. Skip this if the firewall was inactive.</p>
+
+        <h2 id="remember-the-port">Remember the port</h2>
+        <p>A <code>Host</code> block in <code>~/.ssh/config</code> stores the address, the account, the port, and the key. The file’s mode is <code>600</code>. If the file already exists, add the block to it once. Running the append a second time adds a second copy.</p>
+        <figure class="cmd">
+          <figcaption>A nickname, <code>study</code>, for this server. Replace the host name and the user.</figcaption>
+          <pre><code>mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+cat &gt;&gt; ~/.ssh/config &lt;&lt;'EOF'
+Host study
+    HostName server
+    User ada
+    Port 48222
+    IdentityFile ~/.ssh/id_ed25519
+EOF
+chmod 600 ~/.ssh/config</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The short form. It uses the block you just wrote.</figcaption>
+          <pre><code>ssh study</code></pre>
+        </figure>
+        <p>The first connection to a new address asks you to check the server’s host key. On the server, <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> prints the fingerprint you can compare. That check is how you know the machine you reached is the one you meant.</p>
+
+        <h2 id="if-the-new-login-fails">If the new login fails</h2>
+        <p>Use the original session, or the local console. Removing the drop-in returns the packaged defaults: port 22, and password authentication if the packaged default allows it. Then rebuild the socket or reload the service, matching the path you used earlier.</p>
+        <figure class="cmd">
+          <figcaption>Undo the drop-in from a session that still has a shell.</figcaption>
+          <pre><code>sudo rm /etc/ssh/sshd_config.d/00-local.conf
+sudo sshd -t
+sudo systemctl daemon-reload
+sudo systemctl restart ssh.socket</code></pre>
+        </figure>
+        <p>If the socket was inactive, reload <code>ssh</code> or <code>sshd</code> instead of restarting the socket. If the firewall is what refused you, allow the port from the console. <code>sudo ufw allow 48222/tcp</code> or <code>sudo ufw allow 22/tcp</code>, depending on which port the server is on now.</p>
+        <p>If <code>ss</code> still shows port 22 after the generator path, read <code>systemctl cat ssh.socket</code>. A drop-in under <code>/etc/systemd/system/ssh.socket.d/</code> can hold the old port. <code>sudo systemctl edit ssh.socket</code> opens that override. Clearing it, then <code>daemon-reload</code> and <code>restart ssh.socket</code>, lets the generator’s file apply. The packaged unit under <code>/usr/lib</code> stays untouched.</p>
+
+        <h2 id="passwords">Passwords</h2>
+        <p>People are asked to invent strings and to call them random. The strings they invent cluster. A guessing attack is built for that clustering, so a human-chosen password falls much earlier than its length suggests.</p>
+        <p>Joseph Bonneau’s 2012 study used anonymized password histograms from almost 70 million Yahoo accounts. Compared with a uniform distribution that would resist the same attack, those passwords provided fewer than 10 bits against an online trawling attack, and only about 20 bits against an optimal offline dictionary attack. Fewer than 10 bits is fewer than 1,024 equally likely guesses. About 20 bits is about a million guesses, because 2<sup>20</sup> is 1,048,576. The paper is <a href="https://doi.org/10.1109/SP.2012.49" target="_blank" rel="noopener noreferrer">“The Science of Guessing”</a>. Length was a poor guide to that result: the distribution, not the character count on a policy page, decided how soon a guess landed.</p>
+        <p>Marc-André Schulz and colleagues asked people to invent sequences of the digits 1 through 9 and studied the patterns in them, in <a href="https://doi.org/10.1371/journal.pone.0041531" target="_blank" rel="noopener noreferrer">a 2012 PLOS ONE paper</a>. With seven digits of history, a model predicted the next digit 27 percent of the time on average, and 46 percent of the time for the most predictable person. Chance, for nine digits, is about 11 percent. People avoided repeats. The study is about invented sequences rather than passwords, and it is the same habit: a person producing the next symbol is partly predictable from the symbols they already produced.</p>
+        <p>Raymond Nickerson’s <a href="https://doi.org/10.1037/0033-295X.109.2.330" target="_blank" rel="noopener noreferrer">review of how people produce randomness</a> is the caution on the slogan. The experiments show a habit of patterns, alternation, and avoided repeats. They do not prove that a person is incapable of a random string. The practical consequence is smaller and enough: a string a person invents is a weak place to put a secret, and a cryptographic generator does not share the habit.</p>
+        <p>Dinei Florêncio and Cormac Herley measured password use for about half a million people over three months, reported in their <a href="https://doi.org/10.1145/1242572.1242661" target="_blank" rel="noopener noreferrer">2007 World Wide Web paper</a>. The average person had 6.5 passwords, each shared across 3.9 sites, and about 25 accounts that asked for a password. A password you can remember is a password you will reuse. A machine-made password you cannot remember is useful when a password manager holds it, one password for each account.</p>
+        <p><a href="https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password" target="_blank" rel="noopener noreferrer">NIST SP 800-63-4</a> tells verifiers to allow password managers, to allow paste, and to skip composition rules such as “must contain a symbol.” When a password is the only factor, the same publication requires at least 15 characters. The <a href="https://pages.nist.gov/800-63-4/sp800-63b/passwords/" target="_blank" rel="noopener noreferrer">appendix on password strength</a> says people answer composition rules in predictable ways, turning <code>password</code> into <code>Password1!</code>. The generator below defaults to 20 characters. Phishing and a stolen session ignore that length. The bit count is about guessing, and it assumes the password is not reused and not typed into the wrong site.</p>
+        <div class="note idea">
+          <p class="note-label">The account password is still the account password</p>
+          <p>SSH can refuse passwords and the account password remains. Generate a replacement if the one on the account is one you invented. <code>passwd</code> changes it and asks for the current one first. Store the new password in the password manager before you run <code>passwd</code>. Then run <code>sudo -k</code> and <code>sudo -v</code> in the same terminal, so sudo has to accept the new password while you still have the shell. This chapter’s SSH steps are complete without that change.</p>
+        </div>
+
+        <h3 id="generator">A generator on this page</h3>
+        <p>The script is <a href="assets/js/passwords.js" target="_blank" rel="noopener noreferrer"><code>assets/js/passwords.js</code></a>. It draws bytes with <code>crypto.getRandomValues</code> and builds the password in this browser. Submitting the form does not send the password anywhere. You can read the script. Generating a password does not write it into that file.</p>
+        <p>A random byte is a number from 0 to 255. If the alphabet has 56 characters, 256 does not divide cleanly by 56, so taking the remainder of a division would make a few characters slightly more likely. The script throws away bytes at or past the last complete set of 56 and draws again. That is rejection sampling. The bit line uses the size of the alphabet you actually selected:</p>
+        <p><code>bits = length × log<sub>2</sub>(alphabet size)</code></p>
+        <p>Twenty characters from 56 symbols is about 116.1 bits, because log<sub>2</sub>(56) is about 5.807. That number is the size of the set if every string of that length is equally likely. It is a different measurement from Bonneau’s 20 bits, which described human-chosen passwords under a guessing attack.</p>
+        <form class="generator" id="password-generator" autocomplete="off">
+          <div class="generator-length">
+            <label for="pw-length">Length <span id="pw-length-value">20</span></label>
+            <input id="pw-length" type="range" min="12" max="40" value="20">
+          </div>
+          <fieldset class="generator-checks">
+            <legend>Characters</legend>
+            <label><input id="pw-lower" type="checkbox" checked> Lowercase letters</label>
+            <label><input id="pw-upper" type="checkbox" checked> Uppercase letters</label>
+            <label><input id="pw-digits" type="checkbox" checked> Digits</label>
+            <label><input id="pw-symbols" type="checkbox"> Symbols <code>!@#$%^&amp;*-_=+?</code></label>
+            <label class="generator-ambiguous"><input id="pw-skip" type="checkbox" checked> Skip lookalikes <code>0</code>, <code>O</code>, <code>o</code>, <code>1</code>, <code>l</code>, and <code>I</code></label>
+          </fieldset>
+          <div class="generator-actions">
+            <button type="button" id="pw-generate">Generate</button>
+            <button type="button" class="secondary" id="pw-copy" disabled>Copy</button>
+          </div>
+          <div class="generator-result">
+            <output id="pw-output" for="pw-length pw-lower pw-upper pw-digits pw-symbols pw-skip" data-ready="no" aria-live="polite"></output>
+          </div>
+          <p class="generator-bits" id="pw-bits" aria-live="polite">20 characters from an alphabet of 56. About 116.1 bits if every character is equally likely. Bits are the length times the base-2 logarithm of the alphabet size.</p>
+          <p class="generator-note">Nothing on this page transmits the password. Copy puts it on the clipboard of this computer. A password manager is the place to keep it. If Copy is refused, the password is selected so you can copy it yourself. Serving the page, including from <code>localhost</code>, is what makes the clipboard available. Anyone who can see the screen can read the password.</p>
+          <noscript>
+            <p class="generator-note">The generator needs JavaScript. With it off, the page still does not send a password, and it also cannot make one. The script stays on this site either way.</p>
+          </noscript>
+        </form>
+
+        <h2 id="users-groups-sudo">Users, groups, and sudo</h2>
+        <p>The account behind that login is a name, a number, and a list of groups. The number is the user id. Programs and files store the number. The name is a label looked up from the number.</p>
+        <figure class="cmd">
+          <figcaption>Your user id, your primary group, and every supplementary group on this login.</figcaption>
+          <pre><code>id</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>An example. The groups after the primary group are the extra ones on this session.</figcaption>
+          <pre><code>uid=1000(ada) gid=1000(ada) groups=1000(ada),4(adm),27(sudo)</code></pre>
+        </figure>
+        <p>The account list is <code>/etc/passwd</code>. The password hash is not in that file. The <code>x</code> in the second field means the hash lives in <code>/etc/shadow</code>, which is readable by root. <code>getent</code> asks the same databases the system uses, including accounts that come from a network directory.</p>
+        <figure class="cmd">
+          <figcaption>One account. The fields are separated by colons.</figcaption>
+          <pre><code>getent passwd "$USER"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>name, <code>x</code>, user id, primary group id, a comment, home directory, shell.</figcaption>
+          <pre><code>ada:x:1000:1000:Ada Lovelace:/home/ada:/bin/bash</code></pre>
+        </figure>
+        <p>Groups are listed in <code>/etc/group</code>. The primary group is the fourth field of the passwd line. Extra groups name their members in <code>/etc/group</code>. On Ubuntu, Debian, and Linux Mint the group that may use <code>sudo</code> is <code>sudo</code>. On Fedora and openSUSE that group is often <code>wheel</code>. <code>sudo -l</code> is the list that applies to you, and it outranks a guess about the group name.</p>
+        <figure class="cmd">
+          <figcaption>The administrator group, then the commands your account may run as root.</figcaption>
+          <pre><code>getent group sudo
+sudo -l</code></pre>
+        </figure>
+        <p>The first user created by the Ubuntu installer is placed in the <code>sudo</code> group. Adding someone later is two steps: create the account, then append the group. <code>sudo adduser</code> is the Debian and Ubuntu command that asks the questions and creates a home directory. This chapter does not ask you to create an account. An account you forget is a login you forgot.</p>
+        <figure class="cmd">
+          <figcaption>How you add an existing account to <code>sudo</code> when you mean to. <code>-a</code> appends. Without <code>-a</code>, <code>-G</code> replaces the extra groups.</figcaption>
+          <pre><code>sudo usermod -aG sudo ada</code></pre>
+        </figure>
+        <p>A group added during a session shows up in a new login. <code>id</code> in the terminal you already have keeps the old list. A new terminal, or logging out and in, is the check.</p>
+        <p><code>sudo visudo</code> is the editor for the sudo policy, and <code>sudo visudo -c</code> checks it. A broken policy can refuse every <code>sudo</code>. Membership in the <code>sudo</code> group is the grant this chapter uses. Custom rules are a later skill. The manuals are <a href="https://man7.org/linux/man-pages/man5/sudoers.5.html" target="_blank" rel="noopener noreferrer"><code>sudoers</code></a> and <a href="https://man7.org/linux/man-pages/man8/visudo.8.html" target="_blank" rel="noopener noreferrer"><code>visudo</code></a>.</p>
+        <p>Those user and group numbers are what the filesystem stores on a file, next to the mode bits that say what the owner, the group, and everyone else may do. The <a href="the-filesystem.html">filesystem chapter</a> reads them back off the disk. AppArmor, after that, asks a second question: what one program may do, even when the mode bits already said yes.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>SSH</dt>
+          <dd>The protocol, client, and server used to open a shell on a machine over the network. The server daemon is <code>sshd</code>.</dd>
+          <dt>Private key</dt>
+          <dd>The file that stays on the client, mode <code>600</code>. Possession of this file is what a public-key login proves.</dd>
+          <dt>Public key</dt>
+          <dd>The matching <code>.pub</code> file. The server stores it in <code>~/.ssh/authorized_keys</code>.</dd>
+          <dt>Passphrase</dt>
+          <dd>The secret that unlocks the private key on the client. It is not the SSH password method, and it is not sent as the account password.</dd>
+          <dt>Keyboard-interactive</dt>
+          <dd>A challenge-and-response login. The current <code>sshd_config</code> keyword is <code>KbdInteractiveAuthentication</code>. The older name is <code>ChallengeResponseAuthentication</code>.</dd>
+          <dt>User id</dt>
+          <dd>The number stored for an account. <code>id</code> prints it as <code>uid</code>.</dd>
+          <dt>Group id</dt>
+          <dd>The number stored for a group. The primary group is <code>gid</code>. Extra groups are listed after it.</dd>
+          <dt>sudo</dt>
+          <dd>Run a command as root, or as another user, under the policy in sudoers. On Ubuntu the usual grant is membership in the <code>sudo</code> group.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The next page is the disk those numbers are written on. After that, AppArmor is the guest list for a program. The firewall chapter comes after AppArmor, and it is where the port you allowed here gets the rest of the story. Software updates comes after the firewall. systemd comes after the updates, and it is where the socket restart on this page gets the rest of the story. Cryptography comes after systemd. The Ed25519 file on this page signs a login. That chapter uses a different key to encrypt a file.</p>
+        <ol>
+          <li><a href="the-filesystem.html">The filesystem</a>, ext4 on a typical Ubuntu install, and btrfs where that is the default.</li>
+          <li><a href="using-apparmor.html">Using AppArmor</a>, once the account and the file permissions are familiar.</li>
+          <li><a href="using-ufw.html">Using UFW</a>, after AppArmor: the ports programs already expect, and deny compared with reject.</li>
+          <li><a href="software-updates.html">Software updates</a>, after the firewall: apt, the tool under it, and a nightly install.</li>
+          <li><a href="systemd.html">systemd</a>, after the updates: reload, restart, and a unit of your own.</li>
+          <li><a href="cryptography.html">Cryptography</a>, after systemd: encrypt a file with RSA-2048, an elliptic curve, or ML-KEM-768.</li>
+          <li>The <a href="https://man.openbsd.org/sshd_config" target="_blank" rel="noopener noreferrer"><code>sshd_config</code> manual</a> and the <a href="https://man.openbsd.org/ssh_config" target="_blank" rel="noopener noreferrer"><code>ssh_config</code> manual</a> when a setting on this page needs the long form.</li>
+          <li><a href="https://pages.nist.gov/800-63-4/sp800-63b.html" target="_blank" rel="noopener noreferrer">NIST SP 800-63-4, part B</a>, for how a verifier should treat passwords.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>SSH behavior was checked against the OpenSSH manuals and against Ubuntu’s socket-activation notes. The password figures are the ones those papers report. Package names and unit names vary by distribution. <code>sshd -T</code> and <code>ss</code> are the authority for the computer in front of you. No SSH setting on the machine used to write this chapter was changed.</p>
+        <ul class="sources">
+          <li><a href="https://man.openbsd.org/ssh" target="_blank" rel="noopener noreferrer">OpenSSH <code>ssh</code></a>, <a href="https://man.openbsd.org/sshd" target="_blank" rel="noopener noreferrer"><code>sshd</code></a>, <a href="https://man.openbsd.org/ssh-keygen" target="_blank" rel="noopener noreferrer"><code>ssh-keygen</code></a>, <a href="https://manpages.ubuntu.com/manpages/noble/en/man1/ssh-copy-id.1.html" target="_blank" rel="noopener noreferrer"><code>ssh-copy-id</code></a>, <a href="https://man.openbsd.org/sshd_config" target="_blank" rel="noopener noreferrer"><code>sshd_config</code></a>, and <a href="https://man.openbsd.org/ssh_config" target="_blank" rel="noopener noreferrer"><code>ssh_config</code></a>. Keys, the first-obtained-value rule, <code>Port</code> as a repeated keyword, and <code>KbdInteractiveAuthentication</code>.</li>
+          <li><a href="https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189" target="_blank" rel="noopener noreferrer">Ubuntu Discourse: socket activation since 22.10</a>. The socket listens, and from 24.04 the port is read from <code>sshd_config</code> by a generator. <code>daemon-reload</code> and <code>restart ssh.socket</code> apply a port change.</li>
+          <li><a href="https://man7.org/linux/man-pages/man5/systemd.socket.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.socket</code></a>. An empty <code>ListenStream=</code> clears earlier listen addresses. A bare port can bind a single address family.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/ss.8.html" target="_blank" rel="noopener noreferrer"><code>ss</code></a> and <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html" target="_blank" rel="noopener noreferrer"><code>ufw</code></a>. Seeing a listener, and allowing a port before the restart.</li>
+          <li><a href="https://doi.org/10.1109/SP.2012.49" target="_blank" rel="noopener noreferrer">Bonneau, “The Science of Guessing,” IEEE S&amp;P 2012</a>. Almost 70 million Yahoo passwords. Fewer than 10 bits against online trawling, about 20 bits against an optimal offline dictionary attack. The longer write-up is Cambridge technical report <a href="https://doi.org/10.48456/tr-819" target="_blank" rel="noopener noreferrer">UCAM-CL-TR-819</a>.</li>
+          <li><a href="https://doi.org/10.1371/journal.pone.0041531" target="_blank" rel="noopener noreferrer">Schulz and colleagues, PLOS ONE, 2012</a>. Invented digit sequences. With a history of seven, mean next-digit prediction 27 percent, individual maximum 46 percent, chance about 11 percent.</li>
+          <li><a href="https://doi.org/10.1037/0033-295X.109.2.330" target="_blank" rel="noopener noreferrer">Nickerson, “The production and perception of randomness,” Psychological Review 109(2), 2002</a>. What the randomness experiments show, and where the “incapable” slogan overreaches.</li>
+          <li><a href="https://doi.org/10.1145/1242572.1242661" target="_blank" rel="noopener noreferrer">Florêncio and Herley, WWW 2007</a>. About half a million users. Average 6.5 passwords, each shared across 3.9 sites, about 25 accounts. The paper PDF is <a href="https://www.microsoft.com/en-us/research/wp-content/uploads/2006/11/www2007.pdf" target="_blank" rel="noopener noreferrer">hosted by Microsoft Research</a>.</li>
+          <li><a href="https://pages.nist.gov/800-63-4/sp800-63b/authenticators/#password" target="_blank" rel="noopener noreferrer">NIST SP 800-63-4, password authenticators</a> and the <a href="https://pages.nist.gov/800-63-4/sp800-63b/passwords/" target="_blank" rel="noopener noreferrer">strength appendix</a>. Length, no composition rules, password managers allowed, blocklists, 15 characters when a password is the only factor.</li>
+          <li><a href="https://man7.org/linux/man-pages/man5/passwd.5.html" target="_blank" rel="noopener noreferrer"><code>passwd</code></a>, <a href="https://man7.org/linux/man-pages/man5/shadow.5.html" target="_blank" rel="noopener noreferrer"><code>shadow</code></a>, <a href="https://man7.org/linux/man-pages/man5/group.5.html" target="_blank" rel="noopener noreferrer"><code>group</code></a>, <a href="https://man7.org/linux/man-pages/man8/usermod.8.html" target="_blank" rel="noopener noreferrer"><code>usermod</code></a>, <a href="https://man7.org/linux/man-pages/man5/sudoers.5.html" target="_blank" rel="noopener noreferrer"><code>sudoers</code></a>, and <a href="https://man7.org/linux/man-pages/man8/visudo.8.html" target="_blank" rel="noopener noreferrer"><code>visudo</code></a>.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 01, Signing in. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+  <script src="assets/js/passwords.js" defer></script>
+</body>
+</html>

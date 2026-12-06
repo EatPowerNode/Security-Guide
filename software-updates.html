@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Software updates · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through apt update and apt upgrade, the -y flag, dpkg underneath, dnf and yum, Snap and Flatpak, and a 2am unattended upgrade with a reboot when one is needed.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html" aria-current="page">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 05</p>
+      <p class="chapter-kicker">Chapter 05 · Packages</p>
+      <h1>Software updates</h1>
+      <p class="deck">The firewall and the guest list still run yesterday’s code until you install the fix. This chapter is the ordinary work of a server: see what the distributor has published, apply it, and leave the machine able to do that at 02:00 without someone sitting at the keyboard.</p>
+      <ul class="chapter-meta">
+        <li>About 70 minutes to read</li>
+        <li>A terminal and <code>sudo</code></li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#which-command">Which command</a></li>
+          <li><a href="#look-then-apply">Look, then apply</a></li>
+          <li><a href="#the-yes-or-no">The yes or no</a></li>
+          <li><a href="#under-apt">Under apt</a></li>
+          <li><a href="#dnf-and-yum">dnf and yum</a></li>
+          <li><a href="#snap-and-flatpak">Snap and Flatpak</a></li>
+          <li><a href="#every-night">Every night at 02:00</a></li>
+          <li><a href="#a-fleet">A fleet</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Name the package command this computer actually has.</li>
+            <li>Refresh the list of what the distributor has published, then apply those upgrades.</li>
+            <li>Read the yes-or-no question, and use <code>-y</code> when the answer is already yes.</li>
+            <li>See that apt is the umbrella, and that dpkg is the tool underneath it.</li>
+            <li>Know where dnf, yum, Snap, and Flatpak sit, so a package outside apt is not invisible.</li>
+            <li>Leave an Ubuntu or Debian server installing updates every night at 02:00, and rebooting when an update needs a restart.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. A personal computer or a virtual machine is the right place to learn the prompts. A server you can reach again after a restart is the right place for the 02:00 reboot. <a href="signing-in.html">Signing in</a> already kept a console, or a second session, for the moments a network login drops. A reboot is one of those moments.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>A security fix for a program you already installed is usually not a new product. The distributor publishes a new package, with the same name, and your machine is exposed until that package replaces the old one. Waiting is the gap. The work is ordinary, and it is easy to postpone, which is why a fleet of servers running the same application is often one forgotten host behind the rest.</p>
+        <p class="pull">The fix is already written. The job is to install it.</p>
+        <p>On Ubuntu Server the command you type is <code>apt</code>. It is an umbrella. You name an action, update or upgrade, and apt talks to the archive, solves the dependencies, downloads the <code>.deb</code> files, and hands each one to <code>dpkg</code>. dpkg is what unpacks the files and records that the package is installed. The <a href="https://manpages.ubuntu.com/manpages/noble/en/man1/dpkg.1.html" target="_blank" rel="noopener noreferrer"><code>dpkg</code> manual</a> says this in its own words: apt is the user-facing front end, and dpkg is the tool under it. The same shape as UFW and the kernel filter. The short command is for the job you do every week. The lower tool is still there when you need to look at one package, or install one file you already hold.</p>
+        <p>Two steps stay separate. <code>apt update</code> only refreshes the list. <code>apt upgrade</code> is what changes the installed software. Running the second without the first installs whatever the old list already knew about.</p>
+
+        <h2 id="which-command">Which command</h2>
+        <p>The rest of the guide has already met more than one family of Linux. The package command follows the family. Ask the machine before you type an upgrade.</p>
+        <figure class="cmd">
+          <figcaption>The name and version of this installation.</figcaption>
+          <pre><code>. /etc/os-release
+echo "$PRETTY_NAME"</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>A path means that command is installed. Silence means it is not.</figcaption>
+          <pre><code>command -v apt
+command -v dnf
+command -v yum
+command -v zypper
+command -v snap
+command -v flatpak</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">If the machine is</th>
+                <th scope="col">The command you type</th>
+                <th scope="col">The tool underneath</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Ubuntu, Debian, Linux Mint</td>
+                <td><code>apt</code></td>
+                <td><code>dpkg</code>, installing <code>.deb</code> files</td>
+              </tr>
+              <tr>
+                <td>Fedora, RHEL, and the systems built from them</td>
+                <td><code>dnf</code>. <code>yum</code> is the older name, and on a current system it runs dnf</td>
+                <td><code>rpm</code></td>
+              </tr>
+              <tr>
+                <td>openSUSE Leap, and SUSE Linux Enterprise</td>
+                <td><code>zypper</code></td>
+                <td><code>rpm</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Snap and Flatpak are not a fourth row in that table. They install their own kind of package, beside the operating system’s packages. A later section is theirs. If <code>command -v</code> printed nothing for them, this computer is not using them, and you do not install them just to have the command.</p>
+        <p>On Linux Mint, <code>apt</code> may be a small wrapper that adds extra words of its own. <code>apt update</code> and <code>apt upgrade</code> still do the job this chapter means. The upstream command, if you ever need it by name, is <code>/usr/bin/apt</code>.</p>
+        <p>The walkthrough below uses apt, because that is Ubuntu Server. If this machine answered with <code>dnf</code> or <code>zypper</code> and had no <code>apt</code>, skip to that section. Do not install a second package system so the examples match.</p>
+
+        <h2 id="look-then-apply">Look, then apply</h2>
+        <p>Refresh the lists first. This contacts each archive in your sources and downloads the index of package names and versions. It does not install anything.</p>
+        <figure class="cmd">
+          <figcaption>Download the current package lists.</figcaption>
+          <pre><code>sudo apt update</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of <code>apt update</code> on Ubuntu. Your archive names and the count will differ. Nothing has been installed yet.</figcaption>
+          <pre><code>Hit:1 http://archive.ubuntu.com/ubuntu noble InRelease
+Get:2 http://security.ubuntu.com/ubuntu noble-security InRelease
+Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+4 packages can be upgraded. Run 'apt list --upgradable' to see them.</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">What you see</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>Hit</code></td>
+                <td>That archive’s list was already current. apt checked, and kept the copy it had.</td>
+              </tr>
+              <tr>
+                <td><code>Get</code></td>
+                <td>A new list was downloaded. <code>noble-security</code> is Ubuntu’s pocket for security fixes. <code>noble-updates</code> is the pocket for other stable updates. The release name on your machine replaces noble.</td>
+              </tr>
+              <tr>
+                <td><code>packages can be upgraded</code></td>
+                <td>The count of installed packages with a newer version in the lists you just downloaded. Zero is a finished result. The line has not changed those packages.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The readable list is the next command. It does not need <code>sudo</code>.</p>
+        <figure class="cmd">
+          <figcaption>The packages <code>apt upgrade</code> is about to be offered.</figcaption>
+          <pre><code>apt list --upgradable</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of one upgradable row. The version numbers here are only the shape of the line.</figcaption>
+          <pre><code>Listing... Done
+openssl/noble-security 3.0.13-0ubuntu3.5 amd64 [upgradable from: 3.0.13-0ubuntu3.4]</code></pre>
+        </figure>
+        <p>Read it as: this package, from the security pocket, has a new version, and the version in brackets is the one installed now. An empty result after <code>Listing... Done</code> means the lists and the installed software already agree.</p>
+        <p>Apply the upgrades when that list is the set you mean to install. <code>apt upgrade</code> installs newer versions of what is already installed. It may install a new package when a dependency requires one. It does not remove an installed package. If an upgrade would require a removal, apt holds that one back and upgrades the rest.</p>
+        <figure class="cmd">
+          <figcaption>Install the pending upgrades. This is the command that changes the system.</figcaption>
+          <pre><code>sudo apt upgrade</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of the question <code>apt upgrade</code> stops on. Your package names will differ. A count of zero means there is no question, because there is nothing to do.</figcaption>
+          <pre><code>Reading package lists... Done
+Building dependency tree... Done
+Reading state information... Done
+Calculating upgrade... Done
+The following packages will be upgraded:
+  openssl
+1 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.
+Need to get 1,234 kB of archives.
+After this operation, 12.3 kB of additional disk space will be used.
+Do you want to continue? [Y/n]</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">What you see</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>will be upgraded</code></td>
+                <td>The packages about to change. This is the list to read before you answer.</td>
+              </tr>
+              <tr>
+                <td><code>upgraded, newly installed, to remove</code></td>
+                <td>How many packages change, how many are added because something needs them, and how many would be removed. On <code>apt upgrade</code> the removal count stays zero. A package that cannot be upgraded without a removal is counted under <code>not upgraded</code> instead.</td>
+              </tr>
+              <tr>
+                <td><code>Do you want to continue? [Y/n]</code></td>
+                <td>The nag. <code>Y</code> is the default if you press Enter. <code>n</code> stops before anything is unpacked. Nothing is installed until you answer.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Ubuntu sometimes delivers a normal update to a fraction of machines first, and keeps it back on the others until the rollout moves on. A package that stays in <code>not upgraded</code> can be that pause. A later <code>apt update</code> and <code>apt upgrade</code> picks it up. The security pocket is the one published for the whole release.</p>
+        <p><code>apt full-upgrade</code> is the command that is allowed to remove packages when that is what the new dependencies require. Read a removal twice. This chapter’s ordinary command is <code>apt upgrade</code>. Jumping from one Ubuntu release to the next, such as 24.04 to 26.04, is a different tool again, <code>do-release-upgrade</code>, and it is not part of this nightly work.</p>
+
+        <h2 id="the-yes-or-no">The yes or no</h2>
+        <p>The question exists so a person at the keyboard can stop. Once you have read the list and the answer is yes, typing it every time is the nag, and a script or a second server cannot sit there and type it. <code>-y</code> answers yes to that question.</p>
+        <figure class="cmd">
+          <figcaption>The same upgrade, with the yes already given. The package list still prints. The question does not.</figcaption>
+          <pre><code>sudo apt upgrade -y</code></pre>
+        </figure>
+        <p>The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt-get.8.html" target="_blank" rel="noopener noreferrer"><code>apt-get</code> manual</a> describes <code>-y</code> as assuming yes for the prompts, and running without a person. It also says apt will abort rather than say yes to a bad situation: changing a package you have held, installing a package that is not authenticated, or removing an essential package. <code>-y</code> is permission to proceed with the upgrade you were just shown. It is not permission to ignore a broken archive.</p>
+        <p>Use <code>-y</code> when the list is one you already accept, and when the job cannot wait for a yes. Leave it off the first time you look at an unfamiliar machine, so the question gives you a place to stop. <code>apt upgrade</code> does not remove packages, so yes on that command is yes to upgrades and to any new dependency they pull in.</p>
+        <p><code>apt full-upgrade -y</code> is a wider yes. It can agree to removals. Read that removal list, then add <code>-y</code> only when the removals are ones you expected.</p>
+        <div class="note careful">
+          <p class="note-label">One question <code>-y</code> does not answer</p>
+          <p>A package you have edited, under <code>/etc</code>, can ask a second question: keep your file, or install the maintainer’s new one. That prompt comes from dpkg. <code>-y</code> does not choose for it. If you walk away while it is open, the upgrade sits there. The overnight tool in the last section is built for that case. It keeps your edited file and continues. A cron line of <code>apt upgrade -y</code> is not the same thing.</p>
+        </div>
+        <p>Ubuntu may also ask which services to restart after a library upgrade. That question comes from <code>needrestart</code>. Answering it restarts those services. Leaving it leaves the old library in memory until the service restarts, or until the machine reboots. The <a href="https://manpages.ubuntu.com/manpages/noble/man1/needrestart.1.html" target="_blank" rel="noopener noreferrer"><code>needrestart</code> manual</a> says that when the upgrade is unattended, this check lists the services instead of asking.</p>
+
+        <h2 id="under-apt">Under apt</h2>
+        <p>apt does not unpack the archive. dpkg does. apt decides what should change, downloads the <code>.deb</code> files, and calls dpkg for each one. The record of what is installed lives in dpkg’s database. When you want to see that record, you ask dpkg. When you want a new version fetched and fitted in with its dependencies, you stay with apt.</p>
+        <figure class="cmd">
+          <figcaption>One installed package, as dpkg recorded it. The columns are status, name, version, architecture, and a short description.</figcaption>
+          <pre><code>dpkg -l ufw</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example from the machine used to check this chapter, Linux Mint 22.3, which uses Ubuntu’s ufw package. <code>ii</code> means the package is installed and configured.</figcaption>
+          <pre><code>Desired=Unknown/Install/Remove/Purge/Hold
+| Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+|/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+||/ Name           Version      Architecture Description
++++-==============-============-============-=========================================
+ii  ufw            0.36.2-6     all          program for managing a Netfilter firewall</code></pre>
+        </figure>
+        <p>The two-letter code is the part worth learning first. <code>ii</code> is the healthy row: you selected it for install, and it is installed. Anything else in those two columns is a package that did not finish. The header above the row is dpkg telling you how to read the letters.</p>
+        <figure class="cmd">
+          <figcaption>The longer record for one package: version, dependencies, and description.</figcaption>
+          <pre><code>dpkg -s ufw</code></pre>
+        </figure>
+        <p><code>dpkg -i some-package.deb</code> is the lower tool. It installs the one file you named. It does not go to the archive, and it does not fetch the other packages that file depends on. That is the right command when you already hold a <code>.deb</code> you mean to install, and you are ready to deal with the result. It is a poor way to spend a Tuesday. A missing dependency leaves the package half-installed, and the repair is to go back up to the umbrella: <code>sudo apt install -f</code>, which finishes the installs apt can complete. Stay with <code>apt</code> while it can do the job.</p>
+        <p><code>apt-get</code> is the older command-line sibling. <code>apt update</code> and <code>apt-get update</code> refresh the same lists. <code>apt-get upgrade -y</code> is the same yes you just used. The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt.8.html" target="_blank" rel="noopener noreferrer"><code>apt</code> manual</a> says the <code>apt</code> command is allowed to change in small ways for the sake of a person at the keyboard, and that a script should call <code>apt-get</code> so the behavior stays put. This chapter types <code>apt</code>, because that is the command you are reading. A job you save and run every night should not be a copy of that line. It should be the tool in <a href="#every-night">Every night at 02:00</a>, which already calls apt and dpkg for you and writes a log.</p>
+
+        <h2 id="dnf-and-yum">dnf and yum</h2>
+        <p>Fedora, RHEL, and the systems built from RHEL do not use apt. The umbrella there is <code>dnf</code>. <code>yum</code> is the name that family used for years. On a current release, <code>yum</code> runs dnf, which is why Red Hat’s own page for automatic updates still says <code>yum install dnf-automatic</code> and means the dnf-era tool. The old standalone yum is the RHEL 7 generation, and that generation is out of support. If both commands exist, <code>dnf --version</code> is the one to trust, and <code>yum upgrade</code> is the same program under the old name.</p>
+        <figure class="cmd">
+          <figcaption>Which generation this machine has. Run it only when <code>command -v dnf</code> printed a path.</figcaption>
+          <pre><code>dnf --version
+command -v yum</code></pre>
+        </figure>
+        <p>The two-step shape is the same. Refresh the metadata, then apply. <code>-y</code> is the same idea: answer yes, and do not stop for the question.</p>
+        <figure class="cmd">
+          <figcaption>Look, then apply, on the dnf family. <code>yum upgrade -y</code> is the same action where yum runs dnf.</figcaption>
+          <pre><code>sudo dnf upgrade
+sudo dnf upgrade -y</code></pre>
+        </figure>
+        <p>Under dnf, the installer is <code>rpm</code>. <code>rpm -q ufw</code> would be the wrong package on this family. <code>rpm -q bash</code> is the shape of “what version is installed,” the question <code>dpkg -l</code> answered above. Stay with <code>dnf</code> for the upgrade. <code>rpm -i</code> on a single file is the scalpel, and it has the same limit: it does not solve dependencies for you.</p>
+        <p>The nightly tool on this family is not called unattended-upgrades. That package is Debian’s and Ubuntu’s. Here it is <code>dnf-automatic</code>. Red Hat documents four timers. The one that matches this chapter is <code>dnf-automatic-install.timer</code>, which downloads and installs. <code>dnf-automatic.timer</code> follows whatever <code>/etc/dnf/automatic.conf</code> says, and the packaged choice is to download and report, not to install. Current Fedora’s documentation uses <code>dnf5-automatic.timer</code> and a config file that you turn to install. Look at the timers this machine actually has before you enable one.</p>
+        <figure class="cmd">
+          <figcaption>The automatic timers installed on this machine. The name in the list is the one you edit.</figcaption>
+          <pre><code>systemctl list-timers '*automatic*'</code></pre>
+        </figure>
+        <p>To install, and to reboot only when an update needs a restart, the Fedora documentation sets:</p>
+        <figure class="profile">
+          <figcaption>The two lines that matter in <code>/etc/dnf/automatic.conf</code>. <code>when-needed</code> reboots for a kernel or another package that cannot finish without a restart. <code>never</code> leaves the reboot to you.</figcaption>
+          <pre><code>[commands]
+apply_updates=True
+reboot=when-needed</code></pre>
+        </figure>
+        <p>The packaged reboot command waits five minutes and then restarts. Put the timer at 02:00 the same way the next section moves apt’s timer, using the timer name you just listed. Enable it with <code>sudo systemctl enable --now</code> and that unit name. Two families on one computer, apt and dnf both installing every night, means two managers for one machine. Use the family this operating system shipped.</p>
+        <p>openSUSE Leap and SUSE Linux Enterprise use a third command, <code>zypper</code>. The <a href="https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-sw-cl.html" target="_blank" rel="noopener noreferrer">Leap reference</a> uses <code>sudo zypper refresh</code> for the lists and <code>sudo zypper patch</code> for the tested patches, which include the security fixes. A full move to the next Leap version is <code>zypper dup</code> with a new release, and it is a planned change, like <code>do-release-upgrade</code> on Ubuntu. Tumbleweed, the rolling release, updates with <code>zypper dup</code> as its ordinary day. The <a href="https://doc.opensuse.org/documentation/tumbleweed/zypper" target="_blank" rel="noopener noreferrer">Tumbleweed zypper guide</a> is the page that draws that line. unattended-upgrades is not the openSUSE package. The graphical patch installer on Leap is YaST Online Update. rpm is underneath zypper, the same lower tool as on Fedora.</p>
+
+        <h2 id="snap-and-flatpak">Snap and Flatpak</h2>
+        <p>Some software never goes through apt or dnf. Snap and Flatpak each have a store, a command, and a schedule of their own. An <code>apt upgrade</code> that says the system is current has not looked at them.</p>
+        <p>Snap is common on Ubuntu. The default schedule is four times a day, spread across the whole day. <code>snap refresh --time</code> prints the timer, the last refresh, and the next one. To put snaps in the same night as the rest of this chapter:</p>
+        <figure class="cmd">
+          <figcaption>Refresh snaps once a day at 02:00. Skip the whole pair if <code>command -v snap</code> was silent.</figcaption>
+          <pre><code>sudo snap set system refresh.timer=02:00
+snap refresh --time</code></pre>
+        </figure>
+        <p>The <a href="https://snapcraft.io/docs/managing-updates" target="_blank" rel="noopener noreferrer">Snap update guide</a> is the reference for that timer string. A value of <code>02:00</code> is every day at that time. A range such as <code>02:00-03:00</code> allows refreshes inside the hour. A snap refresh can restart that snap’s services. It does not run dpkg, and dpkg does not refresh snaps.</p>
+        <p>Flatpak is the other one, mostly desktop applications. The command is <code>flatpak update</code>, and <code>flatpak update -y</code> is the same yes you used with apt. The <a href="https://docs.flatpak.org/en/latest/using-flatpak.html" target="_blank" rel="noopener noreferrer">Flatpak guide</a> documents the command. A server that only runs distro packages often has no Flatpak at all. If <code>command -v flatpak</code> printed nothing, there is nothing to update, and this chapter does not install it.</p>
+
+        <h2 id="every-night">Every night at 02:00</h2>
+        <p>Doing the upgrade by hand is the right way to learn the list. It is a poor way to run a server you are not watching. Ubuntu and Debian ship <code>unattended-upgrades</code> for the unwatched case. Ubuntu has included it by default since 18.04. Debian and a minimal image may not have it yet. The manual’s description is exact: it downloads and installs upgrades on its own, only from the archives you allowed, and it deals with dpkg’s configuration-file questions instead of waiting for an answer.</p>
+        <figure class="cmd">
+          <figcaption>Install it if the command is missing. <code>-y</code> answers the install question.</figcaption>
+          <pre><code>command -v unattended-upgrade || sudo apt install -y unattended-upgrades</code></pre>
+        </figure>
+        <p>Two switches turn the daily run on. They live in a small apt file. <code>"1"</code> means every day. <code>"0"</code> means off.</p>
+        <figure class="cmd">
+          <figcaption>The on switch. If the file is missing, or either value is 0, the nightly install is not running.</figcaption>
+          <pre><code>cat /etc/apt/apt.conf.d/20auto-upgrades</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The file that means “lists every day, upgrades every day.”</figcaption>
+          <pre><code>APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";</code></pre>
+        </figure>
+        <p>If that file is absent, write those two lines into it. <code>sudo dpkg-reconfigure unattended-upgrades</code> asks the same question in a menu and writes the file when you answer yes. The file is the thing to trust afterward.</p>
+        <p>What gets installed is a second decision. Ubuntu’s packaged file allows the release pocket and the <code>-security</code> pocket, plus the Ubuntu Pro lines, which do nothing unless Pro is attached. The <code>-updates</code> pocket, proposed, and backports are comments, so they are off. A comment in that file starts with <code>//</code>. Security fixes are the hole-closing set, and they are already allowed. <code>apt upgrade</code> at the keyboard also takes <code>-updates</code>. The scenario in this chapter adds that pocket, so the night job matches the upgrade you just ran, and it turns the reboot on.</p>
+        <p>Put your changes in a later file. Ubuntu’s security documentation asks you not to edit <code>50unattended-upgrades</code> itself, because a later package update wants to replace that file. A file with a higher number is read as well, and an <code>Allowed-Origins</code> list is added to the one already there. You do not copy the security lines. They are already active.</p>
+        <figure class="profile">
+          <figcaption><code>/etc/apt/apt.conf.d/52unattended-upgrades-local</code> on Ubuntu. The reboot line is shared with Debian. Delete the origins block if you want the packaged security-only behavior.</figcaption>
+          <pre><code>Unattended-Upgrade::Allowed-Origins {
+    "${distro_id}:${distro_codename}-updates";
+};
+Unattended-Upgrade::Automatic-Reboot "true";</code></pre>
+        </figure>
+        <p><code>${distro_id}</code> and <code>${distro_codename}</code> are filled in from <code>lsb_release</code>. On Ubuntu they match the archive names, so the line becomes <code>Ubuntu:noble-updates</code> on 24.04. On Debian the key in the packaged file is <code>Origins-Pattern</code>, not <code>Allowed-Origins</code>. The comments in that file name the updates line. Uncomment that line in your <code>52</code> file. Do not paste the Ubuntu block onto Debian. The <a href="https://wiki.debian.org/UnattendedUpgrades" target="_blank" rel="noopener noreferrer">Debian wiki</a> is the short map.</p>
+        <div class="note careful">
+          <p class="note-label">Linux Mint names its archives differently</p>
+          <p>On Linux Mint, <code>lsb_release</code> reports <code>Linuxmint</code> and the Mint codename. The Ubuntu packages still arrive as <code>Ubuntu</code> and the Ubuntu codename, <code>noble</code> on Mint 22. The variable line above would look for a Mint archive that is not where Ubuntu’s security fixes are published. On Mint, write the archive names out, <code>Ubuntu:noble-security</code> and <code>Ubuntu:noble-updates</code>, and check the dry-run. The log line <code>Allowed origins are</code> has to mention the Ubuntu security archive or the night job is not installing those fixes.</p>
+        </div>
+        <p>The reboot setting is the one that surprises people, so it is worth the plain version. Automatic reboot ships off. A kernel update is unpacked and does nothing until the machine restarts. The flag the packages write is <code>/var/run/reboot-required</code>. With <code>Automatic-Reboot</code> set to true, unattended-upgrades runs <code>shutdown -r</code> when that file exists after a successful upgrade. The packaged default for the clock time is <code>now</code>, which means as soon as that upgrade has finished. This chapter leaves the time unset on purpose. The install is what moves to 02:00, and the restart happens then, if the upgrade asked for one.</p>
+        <p>The commented example in the packaged file shows <code>Automatic-Reboot-Time "02:00"</code> for a different arrangement: install on the stock morning timer, reboot later at 02:00. If you set that time and the install also runs at 02:00, the reboot can land the next night. <code>shutdown</code> treats a clock time that has already passed as tomorrow. One of the two should be “as soon as the upgrade finishes.” This chapter picks that one.</p>
+        <p>An open SSH session does not cancel the reboot. <code>Automatic-Reboot-WithUsers</code> defaults to true. The session drops, the same way a reboot you typed yourself would drop it. Use this on a server that comes back on its own. The packaged default also skips the run on battery, and on a metered connection. A server on mains power is unaffected. A laptop on battery will look like it ignored the schedule.</p>
+        <p>The clock is a systemd timer, not a line in the apt file. The packaged upgrade timer runs at 06:00 plus a random delay of up to an hour, so a crowd of machines does not hit the mirror in the same second. The list timer runs at 06:00 and 18:00 plus a random delay of up to twelve hours. For a 02:00 install, the lists need to be fresh first. Two small files move the two timers. The blank <code>OnCalendar=</code> clears the packaged clock. Without that blank line, systemd keeps 06:00 and adds 02:00.</p>
+        <figure class="profile">
+          <figcaption><code>/etc/systemd/system/apt-daily.timer.d/override.conf</code>. Refresh the lists at 01:00, with up to fifteen minutes of delay.</figcaption>
+          <pre><code>[Timer]
+OnCalendar=
+OnCalendar=*-*-* 01:00
+RandomizedDelaySec=15m</code></pre>
+        </figure>
+        <figure class="profile">
+          <figcaption><code>/etc/systemd/system/apt-daily-upgrade.timer.d/override.conf</code>. Install at 02:00. <code>RandomizedDelaySec=0</code> means 02:00, not 02:00 plus a random wait.</figcaption>
+          <pre><code>[Timer]
+OnCalendar=
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=0</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Reload systemd and ask when the next run is. The NEXT column is the check.</figcaption>
+          <pre><code>sudo systemctl daemon-reload
+systemctl list-timers 'apt-daily*'</code></pre>
+        </figure>
+        <p>If the machine was off at 02:00, the packaged timers are persistent, and a missed run happens after boot. You do not also start the upgrade service by hand. That would install now. The rehearsal that does not install is a dry run.</p>
+        <figure class="cmd">
+          <figcaption>Show what tonight would upgrade. This does not install, and it does not reboot.</figcaption>
+          <pre><code>sudo unattended-upgrade --dry-run</code></pre>
+        </figure>
+        <p>The log is <code>/var/log/unattended-upgrades/unattended-upgrades.log</code>. dpkg’s own output from the run is the companion file next to it, <code>unattended-upgrades-dpkg.log</code>. After a real night, look for the packages it upgraded, and for whether <code>/var/run/reboot-required</code> appeared. The morning after a kernel update, the machine should already have restarted, and that file should be gone.</p>
+        <figure class="cmd">
+          <figcaption>Whether a reboot is still waiting. “No reboot requested” is the ordinary answer between kernel updates.</figcaption>
+          <pre><code>if [ -f /var/run/reboot-required ]; then
+  echo "reboot required"
+  cat /var/run/reboot-required
+else
+  echo "no reboot requested"
+fi</code></pre>
+        </figure>
+
+        <h2 id="a-fleet">A fleet</h2>
+        <p>One server at 02:00 is a convenience. Ten servers running the same application is the actual point. The hole is published once. Each machine still has to install the package. Doing that from memory, on each host, on a day you remember, is how one of them stays on the old version. The same two apt files and the same two timer files, on each machine, are the time you get back. The log on each machine is how you see that the night happened.</p>
+        <p>There is a cost if they all restart in the same second. The application goes down everywhere at once. For a fleet, give the upgrade timer a short random delay, <code>RandomizedDelaySec=30m</code>, or a different minute on each machine, <code>02:10</code> on the next one, <code>02:20</code> on the one after. The fix still lands that night. The restarts do not stack. Ubuntu already did this with the stock hour of delay. This chapter turned the delay off so a single server means 02:00. Put a little of it back when there is more than one server.</p>
+        <p>Snap’s timer, if you set it, wants the same courtesy. Four machines refreshing the same snap at 02:00 restart that service together. A window, <code>02:00-03:00</code>, spreads them.</p>
+        <p>Proposed and backports stay off. A third-party archive is allowed only when you add its origin on purpose, in its own file, after you have read what that archive publishes. A new major version of the application can arrive through a repository you added for convenience. The night job will install it. That is the one list worth reading when you add a source.</p>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li><code>apt update</code> first. <code>apt upgrade</code> second. The first only refreshes the list.</li>
+          <li>Read the package list. Use <code>-y</code> when the answer is already yes, including when no one will be there to type it.</li>
+          <li>Leave <code>full-upgrade</code> for the day a package is held back because something must be removed, and read that removal before you add <code>-y</code>.</li>
+          <li>Stay with apt for the ordinary day. Use dpkg to inspect, or to install one <code>.deb</code> you already hold.</li>
+          <li>Let unattended-upgrades run the night. Do not replace it with a cron line of <code>apt upgrade -y</code>.</li>
+          <li>Reboot when <code>/var/run/reboot-required</code> appears, or let the 02:00 job do it on a server that comes back.</li>
+          <li>Check Snap and Flatpak only when the commands exist. apt does not see them.</li>
+          <li>On a fleet, keep the same policy and stagger the minute.</li>
+        </ul>
+        <p>You now have the loop this work uses. See what the distributor published, install it, and leave the night able to do that again when you are not logged in.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Package</dt>
+          <dd>A named piece of software, plus the metadata that says what it depends on. apt installs Debian packages. dnf and zypper install RPM packages.</dd>
+          <dt>apt</dt>
+          <dd>The front end on Ubuntu, Debian, and Linux Mint. It refreshes lists, solves dependencies, and calls dpkg.</dd>
+          <dt>dpkg</dt>
+          <dd>The tool that unpacks a <code>.deb</code> and records the package as installed. apt is the usual way to invoke it.</dd>
+          <dt>Archive</dt>
+          <dd>The server that publishes the packages. Ubuntu’s security fixes come from the <code>-security</code> pocket.</dd>
+          <dt>dnf</dt>
+          <dd>The front end on current Fedora and RHEL. yum on those systems runs dnf.</dd>
+          <dt>yum</dt>
+          <dd>The older name of that front end. On a supported release it is the dnf command. The nightly tool that replaced yum-cron is dnf-automatic.</dd>
+          <dt>rpm</dt>
+          <dd>The lower-level installer under dnf, yum, and zypper. The parallel of dpkg.</dd>
+          <dt>unattended-upgrades</dt>
+          <dd>The Debian and Ubuntu program that installs allowed upgrades on a timer, without a person answering questions.</dd>
+          <dt><code>-y</code></dt>
+          <dd>Assume yes for apt’s question. The package list still prints. A dpkg question about an edited configuration file is a different prompt.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide so far is the account, the file that stores it, the program’s guest list, the door, and now the packages behind all three. The next page is the service manager that starts those packages. Cryptography comes after that, then a backup copy, then Apache, PHP, and MySQL. A good order from here:</p>
+        <ol>
+          <li><a href="systemd.html">systemd</a>. Start, reload, and restart, Apache’s graceful reload as the example, and a unit file you write yourself.</li>
+          <li><a href="cryptography.html">Cryptography</a>, after systemd. Three public keys, and one encrypted file.</li>
+          <li><a href="backups.html">Backups</a>. rsync, and the file protocols that still send a password in the clear.</li>
+          <li><a href="applications.html">Applications</a>. The packages for the public site, kept current by the job in this chapter.</li>
+          <li><a href="using-ufw.html">Using UFW</a>, if a package you just upgraded listens on a port and the firewall rule needs another look.</li>
+          <li>The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt.8.html" target="_blank" rel="noopener noreferrer"><code>apt</code> manual</a> and the <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt-get.8.html" target="_blank" rel="noopener noreferrer"><code>apt-get</code> manual</a> when a flag on this page needs the long form.</li>
+          <li>Ubuntu’s <a href="https://documentation.ubuntu.com/security/security-updates/" target="_blank" rel="noopener noreferrer">security updates</a> page, and the <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/unattended-upgrade.8.html" target="_blank" rel="noopener noreferrer"><code>unattended-upgrade</code> manual</a>, when the night job needs another switch.</li>
+          <li>Red Hat’s <a href="https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/8/html/installing_managing_and_removing_user-space_components/automating-software-updates_using-appstream" target="_blank" rel="noopener noreferrer">automatic updates</a> chapter, and Fedora’s <a href="https://docs.fedoraproject.org/en-US/fedora-server/administration/dnf/configuration-automatic/" target="_blank" rel="noopener noreferrer">dnf-automatic</a> page, on a machine where yum and dnf are the commands.</li>
+          <li>The <a href="https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-sw-cl.html" target="_blank" rel="noopener noreferrer">openSUSE Leap reference</a> when the command is zypper.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>Checked against the apt and dpkg manuals, against Ubuntu’s unattended-upgrades template, and against the apt timer units shipped on Linux Mint 22.3, which uses Ubuntu’s apt. <code>dpkg -l ufw</code> was run there and printed ufw 0.36.2-6. No package was upgraded on that machine, and unattended-upgrades was not installed or enabled there. <code>apt list --upgradable</code> and <code>unattended-upgrade --dry-run</code> are the authority for the computer in front of you. Fedora’s timer name and RHEL’s timer name differ. The check that lists <code>*automatic*</code> timers is there so you enable the unit this machine has.</p>
+        <ul class="sources">
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt.8.html" target="_blank" rel="noopener noreferrer"><code>apt</code> manual</a>. <code>update</code> downloads package information. <code>upgrade</code> installs newer versions and does not remove packages. <code>full-upgrade</code> may remove them. Scripts are pointed at <code>apt-get</code>.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man8/apt-get.8.html" target="_blank" rel="noopener noreferrer"><code>apt-get</code> manual</a>. <code>-y</code> assumes yes and still aborts for a held package, an unauthenticated package, or the removal of an essential package.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man1/dpkg.1.html" target="_blank" rel="noopener noreferrer"><code>dpkg</code> manual</a>. dpkg installs, removes, and records Debian packages. apt is the user-facing front end.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man8/unattended-upgrade.8.html" target="_blank" rel="noopener noreferrer"><code>unattended-upgrade</code> manual</a>. Unattended installs from the configured archives, handling dpkg’s configuration-file prompts. The log is <code>/var/log/unattended-upgrades/unattended-upgrades.log</code>. The timer is <code>apt-daily-upgrade.service</code>.</li>
+          <li><a href="https://git.launchpad.net/ubuntu/+source/unattended-upgrades/plain/data/50unattended-upgrades.Ubuntu?h=applied/ubuntu/noble" target="_blank" rel="noopener noreferrer">Ubuntu’s <code>50unattended-upgrades</code> template</a>. Security origins allowed, <code>-updates</code> commented out, automatic reboot off, and the default reboot time <code>now</code> when a time is not set.</li>
+          <li><a href="https://documentation.ubuntu.com/security/security-updates/" target="_blank" rel="noopener noreferrer">Ubuntu: security updates</a>. unattended-upgrades on by default since 18.04, and why a later file in <code>/etc/apt/apt.conf.d/</code> should hold your changes.</li>
+          <li><a href="https://wiki.debian.org/UnattendedUpgrades" target="_blank" rel="noopener noreferrer">Debian wiki: UnattendedUpgrades</a>. The same package, with <code>Origins-Pattern</code> and <code>20auto-upgrades</code>.</li>
+          <li><a href="https://man7.org/linux/man-pages/man5/systemd.timer.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.timer</code></a>. <code>OnCalendar=</code> and <code>RandomizedDelaySec=</code>. An empty assignment clears the earlier calendar.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/needrestart.1.html" target="_blank" rel="noopener noreferrer"><code>needrestart</code></a>. Service restarts after a library upgrade, and the list-only fallback when the run is unattended.</li>
+          <li><a href="https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/8/html/installing_managing_and_removing_user-space_components/automating-software-updates_using-appstream" target="_blank" rel="noopener noreferrer">RHEL 8: automating software updates</a>. <code>yum install dnf-automatic</code>, and which timer downloads, which timer installs, and which timer only follows <code>automatic.conf</code>.</li>
+          <li><a href="https://docs.fedoraproject.org/en-US/fedora-server/administration/dnf/configuration-automatic/" target="_blank" rel="noopener noreferrer">Fedora: automatic updates with dnf</a> and the <a href="https://dnf.readthedocs.io/en/stable/automatic.html" target="_blank" rel="noopener noreferrer">dnf-automatic configuration</a>. <code>apply_updates</code>, and <code>reboot</code> set to <code>never</code>, <code>when-changed</code>, or <code>when-needed</code>.</li>
+          <li><a href="https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-sw-cl.html" target="_blank" rel="noopener noreferrer">openSUSE Leap: managing software on the command line</a>. <code>zypper refresh</code>, <code>zypper patch</code>, and rpm underneath. The <a href="https://doc.opensuse.org/documentation/tumbleweed/zypper" target="_blank" rel="noopener noreferrer">Tumbleweed zypper guide</a> uses <code>zypper dup</code> for that rolling release.</li>
+          <li><a href="https://snapcraft.io/docs/managing-updates" target="_blank" rel="noopener noreferrer">Snap: managing updates</a>. <code>refresh.timer</code>, including a daily clock time, and <code>snap refresh --time</code>.</li>
+          <li><a href="https://docs.flatpak.org/en/latest/using-flatpak.html" target="_blank" rel="noopener noreferrer">Flatpak: using Flatpak</a>. <code>flatpak update</code>.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 05, software updates. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

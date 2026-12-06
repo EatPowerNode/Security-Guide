@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Using UFW · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through UFW: common ports, a moved SSH port, and the difference between reject and drop.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html" aria-current="page">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 04</p>
+      <p class="chapter-kicker">Chapter 04 · The firewall</p>
+      <h1>Using UFW</h1>
+      <p class="deck">UFW is the firewall for this guide. This chapter opens the ports this machine actually serves, leaves the rest silent, and shows why a refusal and a silence are different decisions.</p>
+      <ul class="chapter-meta">
+        <li>About 80 minutes to read</li>
+        <li>A terminal and <code>sudo</code></li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#check-your-machine">Check your machine</a></li>
+          <li><a href="#install-ufw">Install UFW</a></li>
+          <li><a href="#deny-and-reject">Deny and reject</a></li>
+          <li><a href="#when-to-use-which">When to use which</a></li>
+          <li><a href="#common-ports">Common ports</a></li>
+          <li><a href="#a-changed-port">A changed port</a></li>
+          <li><a href="#allow-and-enable">Allow, then enable</a></li>
+          <li><a href="#reading-the-list">Reading the list</a></li>
+          <li><a href="#application-profiles">Application profiles</a></li>
+          <li><a href="#see-the-difference">See the difference</a></li>
+          <li><a href="#the-log">The log</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#under-ufw">Under UFW</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>See whether UFW is the firewall on this computer, or whether firewalld already is.</li>
+            <li>Read the difference between a drop and a reject, and decide which one a given port deserves.</li>
+            <li>Match the programs this machine serves to the port numbers other software already expects.</li>
+            <li>Allow the SSH port you are actually using, then enable the firewall.</li>
+            <li>Remove an old port 22 rule only after a login on the new port has worked.</li>
+            <li>Read a status listing well enough to point at the port, the action, and the comment.</li>
+            <li>See that UFW writes rules for the kernel, and that the older tools are still the layer under it.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. A personal computer or a virtual machine is the right place. If the only way back in is SSH, and you have no local console, a virtual machine with a console window is the safer practice box. The keyboard in front of a machine you are sitting at is already that second path.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p><a href="signing-in.html">Signing in</a> decides who may open a shell. <a href="the-filesystem.html">The filesystem</a> stores that account on the file. <a href="using-apparmor.html">AppArmor</a> decides what one program may do after a connection has been accepted. A firewall is the earlier question: does this packet get a chance to reach a program at all?</p>
+        <p class="pull">The key proves who is there. The firewall decides which door can be knocked on.</p>
+        <p>UFW means Uncomplicated Firewall. It is a front end for the kernel’s packet filter, netfilter. You name a port and an action. UFW writes the detailed rules. Ubuntu’s server guide presents it as the firewall tool for a host, which is this computer acting for itself, and this chapter stays there. Turning the computer into a router for other machines is a different job, and the routed policy stays closed. The status listing is the picture of the rules you added. The last section is the kernel under that picture, and the older commands that came before UFW.</p>
+        <p>A port is the number inside a network connection that says which program the packet is for. SSH’s published default is port 22. The ordinary web is port 80. Those two are the pattern for the whole table later: a number the rest of the world already uses for that kind of program. The <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml" target="_blank" rel="noopener noreferrer">IANA service name and port number registry</a> is the list those numbers come from, and <code>/etc/services</code> is the copy on your machine. The manual for that file is <a href="https://man7.org/linux/man-pages/man5/services.5.html" target="_blank" rel="noopener noreferrer"><code>services</code></a>.</p>
+        <p>Two transport protocols show up on that list. TCP is a conversation: the two sides acknowledge each other, which is what SSH and the web use. UDP is a message with no built-in handshake, which is what DNS lookups and clock sync often use. In UFW, a rule with no protocol opens both. This chapter always writes <code>/tcp</code> or <code>/udp</code>.</p>
+        <p>Opening a port is useful when this machine is the one serving that thing to other machines. A desktop that only browses, fetches updates, and asks another server for the time needs incoming traffic left alone. Outgoing stays open, and a reply to a connection this machine started is allowed by a rule UFW ships with. Browsing still works when incoming is denied.</p>
+
+        <h2 id="check-your-machine">Check your machine</h2>
+        <p>Ask two questions before you change a rule. Is UFW installed? Is some other firewall already running?</p>
+        <figure class="cmd">
+          <figcaption>A path means the command is installed. The sentence means it is not.</figcaption>
+          <pre><code>command -v ufw || echo "ufw is not installed"</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The version, when the command exists. This chapter was checked against 0.36.2.</figcaption>
+          <pre><code>ufw version</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>firewalld is the other common firewall. Active means stop, and use that one.</figcaption>
+          <pre><code>if systemctl is-active --quiet firewalld; then
+  echo "firewalld is active"
+else
+  echo "firewalld is not active"
+fi</code></pre>
+        </figure>
+        <div class="note stop">
+          <p class="note-label">Stop here if firewalld is active</p>
+          <p>Fedora, and many openSUSE installs, use firewalld. Leave it in place. Enabling UFW beside it means two programs writing packet rules. <a href="signing-in.html#open-the-new-port">Signing in</a> already has the firewalld commands for a moved SSH port. The <a href="https://docs.fedoraproject.org/en-US/quick-docs/firewalld/" target="_blank" rel="noopener noreferrer">Fedora firewalld guide</a> is the matching document. The rest of this page is the UFW path.</p>
+        </div>
+        <figure class="cmd">
+          <figcaption>Inactive means the rules are not in force yet. You can still add the SSH rule before you enable.</figcaption>
+          <pre><code>sudo ufw status</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>A machine where UFW is installed and not turned on.</figcaption>
+          <pre><code>Status: inactive</code></pre>
+        </figure>
+        <p>The packaged defaults live in <code>/etc/default/ufw</code>. On the machine used to write this chapter they were incoming <code>DROP</code>, outgoing <code>ACCEPT</code>, and routed <code>DROP</code>, with <code>IPV6=yes</code>. In UFW’s own words, <code>DROP</code> is <code>deny</code>. Your file is the authority if a line differs. This chapter does not edit that file.</p>
+        <figure class="cmd">
+          <figcaption><code>yes</code> means the rules you add also cover IPv6. Leave it yes while this machine has IPv6 addresses.</figcaption>
+          <pre><code>grep '^IPV6=' /etc/default/ufw</code></pre>
+        </figure>
+
+        <h2 id="install-ufw">Install UFW</h2>
+        <p>Skip this if <code>command -v ufw</code> printed a path. Ubuntu, Debian, and Linux Mint package UFW, and a desktop install often has it already, sitting inactive. The install is:</p>
+        <figure class="cmd">
+          <figcaption>Ubuntu, Debian, and Linux Mint. Run it only when the command was missing.</figcaption>
+          <pre><code>sudo apt update &amp;&amp; sudo apt install ufw</code></pre>
+        </figure>
+        <p>Then run the status command again. Inactive is a fine place to start. The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html" target="_blank" rel="noopener noreferrer"><code>ufw</code> manual</a> and Ubuntu’s <a href="https://documentation.ubuntu.com/server/how-to/security/firewalls/" target="_blank" rel="noopener noreferrer">firewall page</a> are the references for the commands below.</p>
+
+        <h2 id="deny-and-reject">Deny and reject</h2>
+        <p>UFW has three actions you will see on a rule. <code>allow</code> accepts the packet. <code>deny</code> and <code>reject</code> both stop it. They stop it in different ways, and the manual says to use <code>reject</code> when you want the sender told, rather than ignored.</p>
+        <div class="compare">
+          <article>
+            <h3>Deny, which is a drop</h3>
+            <p>The packet is discarded. Nothing is sent back. A TCP client waits until its own timer runs out, then reports that the attempt failed. In the kernel rule this is <code>DROP</code>. UFW’s word for that action is <code>deny</code>.</p>
+          </article>
+          <article>
+            <h3>Reject</h3>
+            <p>The sender is answered. For TCP, UFW sends a reset, and the client reports “connection refused” at once. For UDP, the answer is an ICMP port-unreachable message, the usual “nothing is listening for that.”</p>
+          </article>
+        </div>
+        <p>The reset and the ICMP message are the two forms of the kernel’s <code>REJECT</code> target. UFW 0.36.2 adds <code>--reject-with tcp-reset</code> when the rule is TCP. The <a href="https://man7.org/linux/man-pages/man8/iptables-extensions.8.html" target="_blank" rel="noopener noreferrer"><code>iptables-extensions</code> manual</a> describes that target. You do not write the kernel rule yourself.</p>
+        <p>A third outcome looks like reject and is easy to misread. If the firewall allows a TCP port and no program is listening, the host itself sends a reset. The client sees “connection refused,” the same words it sees for a reject rule. A drop is the one that waits. Silence means the firewall discarded the packet. A fast refusal means either a reject rule or an open port with nobody listening. <code>ss</code>, later, is how you tell those last two apart on your own machine.</p>
+        <p class="pull">Drop makes the sender wait. Reject lets the sender fail now.</p>
+
+        <h2 id="when-to-use-which">When to use which</h2>
+        <p>Deny is the right default for incoming traffic you did not ask for. That is the policy Ubuntu ships: incoming <code>DROP</code>, which <code>ufw status verbose</code> prints as <code>deny (incoming)</code> once the firewall is on. A scanner knocking on a port you never opened gets no confirmation and has to wait out its own timeout. That is what you want from the public network, on every port you have not decided to serve.</p>
+        <p>That silence has a limit. A host that answers on a port you allowed is visible on that port. SSH on 22, or on 48222, still completes a handshake for anyone who tries it. HTTPS on 443 still answers. Dropping the unused ports does not cover the port you opened. Moving a service off its published number, which the next section is about, reduces noise from scanners that only try the published number. The account key from <a href="signing-in.html">Signing in</a> is still what decides who gets a shell.</p>
+        <p>Reject is the right rule when a person or a program you expect should fail fast.</p>
+        <ul>
+          <li>A service you turned off, when a check of your own should notice immediately instead of hanging.</li>
+          <li>One outgoing port you have decided this machine must not use. The program gets an error it can report. A drop makes the same program wait, and the wait looks like a slow network.</li>
+          <li>The short comparison at the end of this chapter, on a port nothing is using, so you can see the two outcomes.</li>
+        </ul>
+        <p>Outgoing stays <code>allow</code> on a normal desktop or server. Updates, DNS, and browsing are outgoing. A built-in rule also accepts a packet that belongs to a connection this machine already started, which is why an incoming deny does not break the reply. The template is in <code>/usr/share/ufw/iptables/before.rules</code>, on the line that accepts <code>RELATED,ESTABLISHED</code>.</p>
+        <p>The manual’s shape for one outgoing refusal is <code>ufw reject out smtp</code>. That tells a program “you may not send mail on port 25,” and the program hears it at once. It is an illustration of when reject earns its place. It is not a step on this page. A mail client usually submits mail on port 587, which is a different number. Add an outgoing reject only for a port you mean this machine to stop using.</p>
+        <p>Leave the incoming default on deny. A single reject rule, for one port, is how you ask for a fast failure without announcing every closed port to the whole internet. Changing the default with <code>ufw default</code> does not rewrite rules you already added, and this chapter does not change the default.</p>
+        <p>Two built-in allowances are worth knowing so the default does not surprise you. The loopback interface, the machine talking to itself, is accepted before your rules. A ping still gets an answer, and a DHCP client can still receive an address. <code>ufw status</code> does not list those. They are in the same before-rules file.</p>
+
+        <h2 id="common-ports">Common ports</h2>
+        <p>These are the numbers programs already expect. SSH’s default is <code>22/tcp</code>. The web’s default is <code>80/tcp</code>, and the encrypted web is <code>443/tcp</code>. Open a row only when this machine is the server for that row. A computer that only uses the service, as a client, needs no incoming rule for it.</p>
+        <p>Read the listeners you have before you open anything from the table.</p>
+        <figure class="cmd">
+          <figcaption>TCP and UDP listeners, with the program name when you have permission to see it. <code>ss</code> is in the <a href="https://man7.org/linux/man-pages/man8/ss.8.html" target="_blank" rel="noopener noreferrer"><code>ss</code> manual</a>.</figcaption>
+          <pre><code>sudo ss -tulpn</code></pre>
+        </figure>
+        <p>A line with <code>127.0.0.1</code> or <code>[::1]</code> is listening for this machine only. It does not need an incoming allow. A line with <code>0.0.0.0</code> or <code>[::]</code> is listening for other machines, and the firewall is what decides whether they can arrive.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Port</th>
+                <th scope="col">What it is</th>
+                <th scope="col">Allow it inbound when</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>22/tcp</code></td>
+                <td>SSH. Remote login. The published default.</td>
+                <td>This machine serves SSH on 22. If you moved it, allow the port it listens on now. The guide’s example is <code>48222/tcp</code>.</td>
+              </tr>
+              <tr>
+                <td><code>80/tcp</code></td>
+                <td>HTTP. Ordinary web pages.</td>
+                <td>This machine serves websites to other machines.</td>
+              </tr>
+              <tr>
+                <td><code>443/tcp</code></td>
+                <td>HTTPS. Web pages over TLS. HTTP/3 also uses <code>443/udp</code>.</td>
+                <td>This machine serves HTTPS. Add <code>443/udp</code> only when you actually serve HTTP/3.</td>
+              </tr>
+              <tr>
+                <td><code>53/tcp</code> and <code>53/udp</code></td>
+                <td>DNS. Name lookups. Servers use both.</td>
+                <td>This machine is a DNS server for other machines. A normal computer only asks for DNS, and that question is outgoing.</td>
+              </tr>
+              <tr>
+                <td><code>25/tcp</code></td>
+                <td>SMTP. Mail from one mail server to another.</td>
+                <td>This machine receives mail from other mail servers.</td>
+              </tr>
+              <tr>
+                <td><code>587/tcp</code></td>
+                <td>Submission. Authenticated mail clients handing mail over to be sent.</td>
+                <td>Other machines submit mail through the server here.</td>
+              </tr>
+              <tr>
+                <td><code>465/tcp</code></td>
+                <td>SMTPS. Submission over implicit TLS. Still in use.</td>
+                <td>Clients are configured for 465, rather than 587.</td>
+              </tr>
+              <tr>
+                <td><code>143/tcp</code></td>
+                <td>IMAP. Reading a mailbox, without TLS.</td>
+                <td>You still have clients that cannot use the TLS port.</td>
+              </tr>
+              <tr>
+                <td><code>993/tcp</code></td>
+                <td>IMAPS. IMAP over TLS.</td>
+                <td>This is the IMAP port to open when you offer mailboxes.</td>
+              </tr>
+              <tr>
+                <td><code>110/tcp</code></td>
+                <td>POP3. Downloading mail, without TLS.</td>
+                <td>You still have clients that cannot use the TLS port.</td>
+              </tr>
+              <tr>
+                <td><code>995/tcp</code></td>
+                <td>POP3S. POP3 over TLS.</td>
+                <td>This is the POP port to open when you offer it.</td>
+              </tr>
+              <tr>
+                <td><code>123/udp</code></td>
+                <td>NTP. Network time.</td>
+                <td>This machine serves the time to other machines. Asking for the time is outgoing.</td>
+              </tr>
+              <tr>
+                <td><code>67/udp</code></td>
+                <td>DHCP server. Handing out addresses. Clients use <code>68/udp</code>.</td>
+                <td>This machine is the DHCP server. A normal client already works: UFW’s built-in rules accept the reply. Do not add a wide allow for 67 or 68.</td>
+              </tr>
+              <tr>
+                <td><code>445/tcp</code></td>
+                <td>SMB. File sharing. <code>139/tcp</code> is the older NetBIOS form.</td>
+                <td>Other machines mount files shared from here. Prefer 445 unless you still need the older clients.</td>
+              </tr>
+              <tr>
+                <td><code>3389/tcp</code></td>
+                <td>RDP. Remote desktop.</td>
+                <td>A remote-desktop server is running here for other machines.</td>
+              </tr>
+              <tr>
+                <td><code>3306/tcp</code></td>
+                <td>MySQL or MariaDB.</td>
+                <td>Another machine must reach this database. Leave it closed when the database is only for programs on this computer.</td>
+              </tr>
+              <tr>
+                <td><code>5432/tcp</code></td>
+                <td>PostgreSQL.</td>
+                <td>The same rule as MySQL. Local programs do not need the port open to the network.</td>
+              </tr>
+              <tr>
+                <td><code>631/tcp</code></td>
+                <td>IPP. Printing, through CUPS.</td>
+                <td>Other machines print through the server on this one. Printing from this computer does not need the port open to the world.</td>
+              </tr>
+              <tr>
+                <td><code>5353/udp</code></td>
+                <td>mDNS. Local discovery, through Avahi.</td>
+                <td>UFW’s built-in rules already allow the multicast discovery packet. Leave them. An extra allow would open the port more widely than that.</td>
+              </tr>
+              <tr>
+                <td><code>1194/udp</code></td>
+                <td>OpenVPN. Some setups use <code>1194/tcp</code> instead.</td>
+                <td>An OpenVPN server is listening. Allow the protocol the configuration names.</td>
+              </tr>
+              <tr>
+                <td><code>51820/udp</code></td>
+                <td>The UDP port in WireGuard’s own examples. It is a common choice, and configurations use other numbers too.</td>
+                <td>A WireGuard interface is listening on that port. If the configuration names another port, allow that one. The <a href="https://www.wireguard.com/quickstart/" target="_blank" rel="noopener noreferrer">WireGuard quick start</a> is where <code>51820</code> appears.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A public website stays on 80 and 443. Browsers, certificates, and everyone else’s links expect those numbers. Moving them hides the site from the people you meant to reach, and the pages are still the pages. Save a moved port for a service whose clients you configure yourself.</p>
+
+        <h2 id="a-changed-port">A changed port</h2>
+        <p><a href="signing-in.html#open-the-new-port">Signing in</a> moved the guide’s SSH example from 22 to 48222, allowed <code>48222/tcp</code> before the restart, and left the old port in place until a login on the new port worked. This chapter is that later explanation. If you skipped the move and SSH still listens on 22, allow <code>22/tcp</code> and leave the delete step out. If SSH is not running, <code>ss</code> will show no SSH listener, and you do not add an SSH rule at all.</p>
+        <p>A port number is a meeting place. Scanners try 22 because the meeting place is published. A different number lowers that noise. It does not check a key, and it does not replace the firewall. Three things have to name the same port: the program’s configuration, the firewall rule, and the client. Chapter 1 did that as <code>Port 48222</code>, then <code>ufw allow 48222/tcp</code>, then <code>ssh -p 48222</code>.</p>
+        <p>Any service follows the same order. Read the listener with <code>ss</code>. Allow that port, with the protocol. Test from the client that will really use it. Remove the old port only after that test works. A database you moved off 3306 or 5432 is the same shape, and it should still be closed to the public internet. Allow it from the one address that needs it, when you are ready for that narrower rule:</p>
+        <figure class="cmd">
+          <figcaption>A pattern, not a step you must run. The network number has to be your own LAN, and the port has to be the one <code>ss</code> showed.</figcaption>
+          <pre><code>sudo ufw allow from 192.168.1.0/24 to any port 48222 proto tcp comment 'ssh from the lan'</code></pre>
+        </figure>
+        <p>Rules you add are checked in the order <code>ufw status numbered</code> prints. The first rule that matches the packet is the one that counts. The default policy is what happens when none of them match. An allow for port 22 still opens 22, even while the default is deny. Deleting that allow is what closes it.</p>
+
+        <h2 id="allow-and-enable">Allow, then enable</h2>
+        <p>Enabling reloads the firewall. The manual warns that the reload can drop an existing connection, including SSH. Add the allow for the session you are using before <code>ufw enable</code>. If chapter 1 already added it, UFW answers <code>Skipping adding existing rule</code>, and that is success.</p>
+        <figure class="cmd">
+          <figcaption>Look first. <code>--dry-run</code> prints the change and does not apply it. Substitute the port <code>ss</code> showed for SSH. Use <code>22/tcp</code> if you never moved it.</figcaption>
+          <pre><code>sudo ufw --dry-run allow 48222/tcp comment 'ssh'</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The real rule. Run it while the current session is still open.</figcaption>
+          <pre><code>sudo ufw allow 48222/tcp comment 'ssh'</code></pre>
+        </figure>
+        <div class="note stop">
+          <p class="note-label">Allow the live SSH port before you enable</p>
+          <p>When UFW sees an SSH session, <code>ufw enable</code> asks: “Command may disrupt existing ssh connections. Proceed with operation (y|n)?” Answer <code>y</code> only after the allow for that port is in place. Keep the local console, or a second session that already works. This chapter does not use <code>--force</code>, which would skip the question, and it does not use <code>ufw reset</code>, which throws the ruleset back to the installation defaults.</p>
+        </div>
+        <figure class="cmd">
+          <figcaption>Turn the firewall on, including at boot.</figcaption>
+          <pre><code>sudo ufw enable</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The defaults, then the rules. <code>deny (incoming)</code> is the drop. <code>allow (outgoing)</code> is what you want to keep.</figcaption>
+          <pre><code>sudo ufw status verbose</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of <code>sudo ufw status verbose</code> for the packaged defaults plus the SSH rule above. Spacing is the program’s own columns. Your ports and extra rules will differ.</figcaption>
+          <pre><code>Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+48222/tcp                  ALLOW IN    Anywhere                   # ssh
+48222/tcp (v6)             ALLOW IN    Anywhere (v6)              # ssh</code></pre>
+        </figure>
+
+        <h2 id="reading-the-list">Reading the list</h2>
+        <p><code>ufw status verbose</code> is a picture of the policy. <code>ufw status numbered</code> is the same picture as a list, with a number on each rule so you can point at one and delete it. The dashes under <code>To</code>, <code>Action</code>, and <code>From</code> are the column titles. A closed port does not get a row. The silence, together with <code>deny (incoming)</code>, is the drop.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">What you see</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>Status: active</code></td>
+                <td>The firewall is on, including after a reboot. <code>inactive</code> means the rules are stored and not yet enforcing.</td>
+              </tr>
+              <tr>
+                <td><code>Logging: on (low)</code></td>
+                <td>A blocked packet may be written to the kernel log, and not every packet. The log section is the short version.</td>
+              </tr>
+              <tr>
+                <td><code>deny (incoming)</code></td>
+                <td>A new incoming packet that matches no rule is dropped. This line is the default. It is not a row in the table.</td>
+              </tr>
+              <tr>
+                <td><code>allow (outgoing)</code></td>
+                <td>This machine may start connections. Updates, DNS, and browsing use this.</td>
+              </tr>
+              <tr>
+                <td><code>disabled (routed)</code></td>
+                <td>This computer is not forwarding traffic for other machines. Leave it.</td>
+              </tr>
+              <tr>
+                <td><code>New profiles: skip</code></td>
+                <td>Installing a program does not by itself open that program’s ports. A package can still run <code>ufw allow</code> on its own, so read the list again after you install a server.</td>
+              </tr>
+              <tr>
+                <td><code>To</code></td>
+                <td>Where the packet is headed on this host. For the SSH rule, that is the port, <code>48222/tcp</code>.</td>
+              </tr>
+              <tr>
+                <td><code>Action</code></td>
+                <td>The decision, then the direction. <code>ALLOW IN</code> accepts a new incoming connection. <code>REJECT IN</code> refuses one out loud. <code>OUT</code> is a connection this machine is trying to start. On a plain <code>ufw status</code>, an ordinary incoming allow is printed as <code>ALLOW</code> without the <code>IN</code>.</td>
+              </tr>
+              <tr>
+                <td><code>From</code></td>
+                <td>Who sent it. <code>Anywhere</code> means every address. A LAN rule would name the network instead, such as <code>192.168.1.0/24</code>.</td>
+              </tr>
+              <tr>
+                <td><code># ssh</code></td>
+                <td>The comment from <code>comment 'ssh'</code>. It is a label you wrote, so you can recognize the row later.</td>
+              </tr>
+              <tr>
+                <td><code>(v6)</code></td>
+                <td>The same rule for IPv6. One <code>ufw allow</code> with <code>IPV6=yes</code> produces the pair. Both lines are the rule you wanted.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The numbered list is the one to use when a row has to be removed. The number sits in front of <code>To</code>. It is the <code>N</code> in <code>ufw delete N</code>, and it changes after every delete, so you read the list again before a second one.</p>
+        <figure class="sample">
+          <figcaption>Example of <code>sudo ufw status numbered</code>. The first pair is the SSH rule from this chapter. The other rows are here so the action column has a refusal and an outgoing rule to look at. You do not add them to match the picture. The port 9 rows are the comparison, deleted at the end of that section. The port 25 rows are the shape of <code>ufw reject out</code>, which this chapter does not ask you to run.</figcaption>
+          <pre><code>Status: active
+
+     To                         Action      From
+     --                         ------      ----
+[ 1] 48222/tcp                  ALLOW IN    Anywhere                   # ssh
+[ 2] 48222/tcp (v6)             ALLOW IN    Anywhere (v6)              # ssh
+[ 3] 9/tcp                      REJECT IN   Anywhere                   # comparison
+[ 4] 9/tcp (v6)                 REJECT IN   Anywhere (v6)              # comparison
+[ 5] 25/tcp                     REJECT OUT  Anywhere                   (out) # no direct mail
+[ 6] 25/tcp (v6)                REJECT OUT  Anywhere (v6)              (out) # no direct mail</code></pre>
+        </figure>
+        <p>Read a row straight across. Row 1 allows TCP port 48222 in, from anywhere, and the comment says it is SSH. Row 3 refuses TCP port 9 in, and the client hears the refusal at once. Row 5 refuses this machine’s own attempts to open TCP port 25, which is why the action says <code>OUT</code>. A numbered outgoing row also prints <code>(out)</code> after From. That mark repeats the direction already shown in Action. Rows 2, 4, and 6 are the IPv6 twins of the rows above them.</p>
+        <p>A numbered delete removes one row. <code>sudo ufw delete allow 48222/tcp</code> removes the IPv4 row and the IPv6 row of that allow together. Deleting row 1 and leaving row 2 would close SSH for one address family and leave the other open.</p>
+        <p>With the list saying the SSH port is allowed, log in from the second terminal on that port. <a href="signing-in.html#reload-and-test">Signing in</a> used <code>ssh -p 48222</code>. Leave the original session open until that shell appears.</p>
+        <p>If the new session does not appear, use the console or the original session. <code>sudo ufw disable</code> unloads the firewall and leaves it off across reboots. That is the undo. Then put the allow back, and enable again. <code>sudo ufw allow 22/tcp</code> is the recovery when the server is still on 22.</p>
+
+        <h2 id="application-profiles">Application profiles</h2>
+        <p>Packages can ship a short profile in <code>/etc/ufw/applications.d</code>. <code>ufw app list</code> prints the names, and <code>ufw app info</code> prints the ports. The manual says not to add a protocol next to an application name. The profile already has one.</p>
+        <figure class="cmd">
+          <figcaption>Names this machine knows. An empty list is normal when no server package has shipped a profile.</figcaption>
+          <pre><code>sudo ufw app list</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The ports hidden inside a name. Skip it if OpenSSH is not in the list.</figcaption>
+          <pre><code>sudo ufw app info OpenSSH</code></pre>
+        </figure>
+        <p>Ubuntu’s <code>openssh-server</code> package ships this profile. The ports line is the whole trap:</p>
+        <figure class="sample">
+          <figcaption>The profile file. <code>ufw app info OpenSSH</code> prints the same ports in a longer form.</figcaption>
+          <pre><code>[OpenSSH]
+title=Secure shell server, an rshd replacement
+description=OpenSSH is a free implementation of the Secure Shell protocol.
+ports=22/tcp</code></pre>
+        </figure>
+        <p><code>sudo ufw allow OpenSSH</code> opens 22. After <a href="signing-in.html#turn-off-passwords">Signing in</a> moved the listener, that rule is the old door, and it reopens a port the SSH server may no longer be using. If something else is still listening on 22, the rule opens a real service. Allow the numbered port from the previous section. Use a profile name only when <code>ufw app info</code> and <code>ss</code> agree.</p>
+        <p>Once a login on the new port has worked, from a second terminal, remove port 22. Skip this if you never allowed 22, and skip it if SSH is still listening there.</p>
+        <figure class="cmd">
+          <figcaption>Find the rules whose port is 22, including a rule named OpenSSH. Numbers change after every delete, so read them again before a second delete.</figcaption>
+          <pre><code>sudo ufw status numbered</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Deletes the IPv4 rule and the IPv6 rule that a plain <code>allow 22/tcp</code> created. A numbered <code>sudo ufw delete N</code> removes only line <code>N</code>, and it asks you to confirm.</figcaption>
+          <pre><code>sudo ufw delete allow 22/tcp</code></pre>
+        </figure>
+        <p>If the old rule was <code>ufw allow OpenSSH</code>, the matching delete is <code>sudo ufw delete allow OpenSSH</code>. Read the numbered list after either delete and confirm 22 is gone and the port you log in on is still allowed. Then try the SSH login once more before you close the original session.</p>
+        <p>UFW can also rate-limit a port. The manual’s limit rule still allows the connection, and it denies a single address that starts six or more connections in thirty seconds. <code>sudo ufw limit 48222/tcp comment 'ssh'</code> is that rule, used instead of a plain allow, because the first matching rule is the one that counts. An allow earlier in the list would make the limit unreachable. The key remains the real check. The limit only cuts repeated knocking. Add it later if you want it, by deleting the plain allow and adding the limit, then testing the login again. This chapter’s finished firewall is the plain allow plus the incoming deny.</p>
+
+        <h2 id="see-the-difference">See the difference</h2>
+        <p>Watching a drop and a reject takes a second machine. The loopback rules accept a connection the computer makes to itself, so <code>nc</code> to <code>127.0.0.1</code> will not show you either policy. If you have only this machine, <code>sudo ufw status verbose</code> is the finished observation: <code>deny (incoming)</code> is the drop, and a rule you had added with <code>reject</code> would show <code>REJECT</code> in the action column.</p>
+        <p>With a second machine, use a port nothing is serving. Port 9 is the discard service in <code>/etc/services</code>, and a normal system has nothing listening there. Confirm that before you borrow it. If <code>ss</code> prints a listener, pick another free port and use it in every command below.</p>
+        <figure class="cmd">
+          <figcaption>On the firewalled machine. A header and no further lines means the port is free.</figcaption>
+          <pre><code>ss -tln sport = :9</code></pre>
+        </figure>
+        <p>From the second machine, with the firewall already enabled and no rule for port 9, the default deny makes the attempt wait. The OpenBSD netcat this command expects is the <code>nc</code> in the <code>netcat-openbsd</code> package. Install it on the second machine if the shell cannot find <code>nc</code>: <code>sudo apt install netcat-openbsd</code>.</p>
+        <figure class="cmd">
+          <figcaption>On the second machine. Three seconds is long enough to feel a drop. <code>server</code> is the firewalled computer’s address.</figcaption>
+          <pre><code>nc -vz -w 3 server 9</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of a drop. The words vary with the <code>nc</code> you have. The wait is the fact.</figcaption>
+          <pre><code>nc: connect to server port 9 (tcp) timed out: Operation timed out</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>On the firewalled machine. One reject rule, for the comparison.</figcaption>
+          <pre><code>sudo ufw reject 9/tcp comment 'comparison'</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The same <code>nc</code> from the second machine.</figcaption>
+          <pre><code>nc -vz -w 3 server 9</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of a reject. The refusal comes back at once.</figcaption>
+          <pre><code>nc: connect to server port 9 (tcp) failed: Connection refused</code></pre>
+        </figure>
+        <p>Put the port back to the default deny when you have seen both. The comment is part of finding it later. The delete uses the same action and the same port.</p>
+        <figure class="cmd">
+          <figcaption>Removes the comparison rule, IPv4 and IPv6.</figcaption>
+          <pre><code>sudo ufw delete reject 9/tcp</code></pre>
+        </figure>
+        <p>Run <code>sudo ufw status verbose</code> once more. Port 9 should be gone. The SSH port you use should still be allowed. Incoming should still say deny.</p>
+
+        <h2 id="the-log">The log</h2>
+        <p>Logging starts at <code>low</code>. A packet the firewall blocks can show up in the kernel log with the prefix <code>[UFW BLOCK]</code>. On a system using rsyslog, the same lines may also be copied to <code>/var/log/ufw.log</code>. The manual is the reference for the levels. This chapter leaves the level at low.</p>
+        <figure class="cmd">
+          <figcaption>Optional. An empty result is normal when nobody has tried a closed port, or when the rate limit swallowed the line.</figcaption>
+          <pre><code>sudo journalctl -k --since "1 hour ago" | grep 'UFW BLOCK'</code></pre>
+        </figure>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li>Allow a port this machine serves to other machines. Leave the rest on the incoming deny.</li>
+          <li>Write the protocol. <code>22/tcp</code> is SSH. A bare <code>22</code> is TCP and UDP.</li>
+          <li>After you move a listener, allow the new port, test it, then remove the old one.</li>
+          <li>Read <code>ufw app info</code> before you allow a profile name. The OpenSSH profile is port 22.</li>
+          <li>Use deny for unsolicited incoming traffic. Use reject when something you run should fail fast.</li>
+          <li>Leave outgoing on allow unless you have a reason to refuse one port, and then refuse it with reject.</li>
+          <li>Keep a console, or a second session, across <code>ufw enable</code>.</li>
+          <li>Stay with <code>ufw</code> while it can say the policy. Go under it when it cannot, and run one firewall manager.</li>
+        </ul>
+        <p>You now have the loop this firewall uses. See what is listening, allow the meeting place you mean other machines to use, and let the default deny answer everything else by saying nothing.</p>
+
+        <h2 id="under-ufw">Under UFW</h2>
+        <p>UFW does not filter the packet. The kernel does. UFW is an umbrella: a shorter language bolted on top of the packet filter Linux already has. That filter is called netfilter. The hooks sit in the network stack, and a userspace program loads rules onto them. When the short command can say what you mean, it saves a large amount of time. When it cannot, the tools under it are still there. The limit of this chapter is not the limit of the machine.</p>
+        <p>The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html" target="_blank" rel="noopener noreferrer"><code>ufw</code> manual</a> says the command is not a complete firewall. It is an easy way to add and remove simple rules, and it is mainly for a host firewall, which is the job this chapter does. Administrators have been writing the longer form for a long time. The names changed with the kernel.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">What you used</th>
+                <th scope="col">What it was</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Linux 2.0</td>
+                <td><code>ipfwadm</code></td>
+                <td>The admin tool for the packet filter in that kernel. The <a href="https://www.netfilter.org/about.html#history" target="_blank" rel="noopener noreferrer">netfilter project history</a> starts the story here, and with the Linux 2.2 tool that replaced it.</td>
+              </tr>
+              <tr>
+                <td>Linux 2.2</td>
+                <td><code>ipchains</code></td>
+                <td>Rusty Russell’s rewrite. Rules were grouped into chains. A generation of administrators learned firewalls on this command. Current kernels do not ship it.</td>
+              </tr>
+              <tr>
+                <td>Linux 2.4, in 2001</td>
+                <td>netfilter and <code>iptables</code></td>
+                <td>The redesign, by Russell and the netfilter core team. Netfilter is the hooks in the kernel. <code>iptables</code> is the command that loads rules onto them. Connection tracking arrives, which is why a reply to a connection this machine started can be allowed as a class of packet. Packets for this host and packets passing through it are separate chains. UFW’s incoming and routed are that split.</td>
+              </tr>
+              <tr>
+                <td>Linux 3.13, in 2014</td>
+                <td>nftables and <code>nft</code></td>
+                <td>The current framework from the same project. One command covers the work that used to be split across <code>iptables</code>, <code>ip6tables</code>, <code>arptables</code>, and <code>ebtables</code>. New features are built here. The project’s own description is <a href="https://wiki.nftables.org/wiki-nftables/index.php/What_is_nftables%3F" target="_blank" rel="noopener noreferrer">“What is nftables?”</a></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>UFW arrived on Ubuntu as the front end in front of <code>iptables</code>, aimed at a host you administer rather than a router you are building. It is still that front end. On the machine used to write this chapter, <code>iptables -V</code> printed <code>iptables v1.8.10 (nf_tables)</code>. The <code>(nf_tables)</code> means the <code>iptables</code> command is a compatibility tool: you type the old syntax, and the rules are stored in nftables. Ubuntu has used that arrangement by default since 20.10. UFW 0.36 still speaks <code>iptables</code>. It keeps the rules in files under <code>/etc/ufw</code> and loads them with <code>iptables-restore</code>. Your <code>ufw allow</code> becomes one of those lines, and netfilter is what enforces it.</p>
+        <figure class="cmd">
+          <figcaption>Which <code>iptables</code> this machine has. <code>(nf_tables)</code> means the nftables engine. <code>(legacy)</code> means the older one. Neither line changes a rule.</figcaption>
+          <pre><code>iptables -V</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The live rules, in the longer syntax. Read them. A reload rebuilds this list from UFW’s files, so a hand-typed <code>iptables</code> command can vanish.</figcaption>
+          <pre><code>sudo ufw show raw</code></pre>
+        </figure>
+        <p>Scroll until the port you allowed shows up. That line is your short command, written out, in the list the kernel is using now. Then leave the list. You are not editing it.</p>
+        <p class="pull">The short command is for the policy you can say in one line. The lower tool is for the policy you cannot.</p>
+        <p>The kernel can match more than a port. An interface, a set of addresses, a packet that already belongs to a connection, a translation of one address into another. Some of that is already in <code>/etc/ufw/before.rules</code>, which is why ping, a DHCP client, and a reply to your own browsing work without a row in <code>ufw status</code>. The rest is <code>nft</code>, or the iptables syntax UFW is already driving.</p>
+        <p>Going there costs time, and it adds places to be wrong, on a job that is already large. A policy of “this port, and drop the rest of the new incoming traffic” is a few lines of UFW and a page of rules underneath. That page is the reason the front end exists. Use UFW whenever it can say what you mean. Pick up the lower tool when it is the only way to say it. That lower tool is a scalpel: it can reach a rule the umbrella cannot express, and it can also cut the wrong thing, because you are now describing the packet yourself.</p>
+        <p>Two cautions if you do go under it. A rule typed with <code>iptables</code> or <code>nft</code> while UFW is enabled can disappear the next time UFW reloads, because UFW rebuilds the live rules from its own files. The place Ubuntu documents for an extra rule, while you are still using UFW, is <code>/etc/ufw/before.rules</code> or <code>after.rules</code>. Those files are a later skill, and this chapter does not edit them. If the policy no longer fits UFW at all, choose one manager. <code>nft</code> is the netfilter project’s current language. firewalld, on Fedora, is another front end, and it speaks nftables itself. Two managers writing the same kernel hooks will fight. Ubuntu’s note on nftables says UFW should not be combined with rules you load through <code>nft</code> directly.</p>
+        <p>When that day comes, the map is the <a href="https://documentation.ubuntu.com/security/security-features/network/firewall/" target="_blank" rel="noopener noreferrer">Ubuntu firewall overview</a>, the <a href="https://documentation.ubuntu.com/security/security-features/network/firewall/nftables/" target="_blank" rel="noopener noreferrer">nftables page</a>, and the <a href="https://www.netfilter.org/" target="_blank" rel="noopener noreferrer">netfilter project</a>. <code>sudo nft list ruleset</code> is a look at the kernel’s list, and it is outside the practice on this page.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Firewall</dt>
+          <dd>A filter on packets. For this chapter it decides which new incoming connections can reach a program on this computer.</dd>
+          <dt>Port</dt>
+          <dd>The number that says which program a packet is for. SSH’s published default is 22. The web’s is 80.</dd>
+          <dt>UFW</dt>
+          <dd>Uncomplicated Firewall. A front end that writes netfilter rules from short commands.</dd>
+          <dt>Netfilter</dt>
+          <dd>The kernel’s packet filter. Hooks in the network stack decide what happens to a packet. UFW, iptables, and nftables are programs that load rules onto those hooks.</dd>
+          <dt>ipchains</dt>
+          <dd>The firewall command from Linux 2.2. It came after ipfwadm and before iptables. Current kernels do not include it.</dd>
+          <dt>iptables</dt>
+          <dd>The long-lived command for netfilter, from Linux 2.4. On current Ubuntu it is usually a compatibility front for nftables, which <code>iptables -V</code> reports as <code>(nf_tables)</code>.</dd>
+          <dt>nftables</dt>
+          <dd>The current netfilter framework, in the kernel since Linux 3.13. The command is <code>nft</code>.</dd>
+          <dt>Deny</dt>
+          <dd>Drop the packet and send nothing back. UFW’s name for the kernel’s <code>DROP</code>.</dd>
+          <dt>Reject</dt>
+          <dd>Refuse the packet out loud. TCP gets a reset. UDP gets an ICMP port-unreachable message.</dd>
+          <dt>Default policy</dt>
+          <dd>What happens when no rule matches. The packaged incoming policy is deny. The packaged outgoing policy is allow.</dd>
+          <dt>Application profile</dt>
+          <dd>A small file that pairs a name, such as OpenSSH, with the ports that package expects. The OpenSSH file says <code>22/tcp</code>.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide so far is the account, the file that stores it, the program’s guest list, and now the door. The next page is the packages behind all of those. systemd comes after the packages. Cryptography comes after systemd. A good order from here:</p>
+        <ol>
+          <li><a href="software-updates.html">Software updates</a>. What the distributor has published, how apt calls dpkg, and a server that installs updates at 02:00.</li>
+          <li><a href="systemd.html">systemd</a>, after the updates. Start, reload, and restart, and a unit of your own.</li>
+          <li><a href="cryptography.html">Cryptography</a>, after systemd. Encrypt a file to a public key.</li>
+          <li><a href="signing-in.html#open-the-new-port">The SSH port</a>, if the listener and the firewall rule need to be lined up again.</li>
+          <li><a href="using-apparmor.html">Using AppArmor</a>, for what a program may do once the packet has been accepted.</li>
+          <li>The <a href="https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html" target="_blank" rel="noopener noreferrer"><code>ufw</code> manual</a> when a command on this page needs the long form, and Ubuntu’s <a href="https://documentation.ubuntu.com/server/how-to/security/firewalls/" target="_blank" rel="noopener noreferrer">firewall page</a> for the distribution’s own walkthrough.</li>
+          <li>The <a href="https://www.netfilter.org/about.html#history" target="_blank" rel="noopener noreferrer">netfilter project history</a> and <a href="https://wiki.nftables.org/wiki-nftables/index.php/What_is_nftables%3F" target="_blank" rel="noopener noreferrer">“What is nftables?”</a> when the command under UFW is the one you need.</li>
+          <li>The <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml" target="_blank" rel="noopener noreferrer">IANA registry</a> and <code>/etc/services</code> when a port on the table needs the official name.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>Checked against the <code>ufw</code> manual and against UFW 0.36.2 on Linux Mint 22.3. The packaged defaults were read from <code>/etc/default/ufw</code>: incoming <code>DROP</code>, outgoing <code>ACCEPT</code>, routed <code>DROP</code>, <code>IPV6=yes</code>. The firewall on the machine used to write this chapter was left inactive. No rule was added or enabled there. <code>sudo ufw status verbose</code> is the authority for the computer in front of you. Package names vary. Fedora and many openSUSE systems use firewalld, and the check near the top is there so you stop when that is the firewall you have.</p>
+        <ul class="sources">
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html" target="_blank" rel="noopener noreferrer"><code>ufw</code> manual</a>. Deny and reject, default policy, enable dropping an existing SSH connection, application profiles, logging, and the limit rule of six connections in thirty seconds.</li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/firewalls/" target="_blank" rel="noopener noreferrer">Ubuntu Server: Firewalls</a>. UFW as the host firewall in front of the kernel packet filter.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/iptables-extensions.8.html" target="_blank" rel="noopener noreferrer"><code>iptables-extensions</code></a>. The <code>REJECT</code> target, including <code>tcp-reset</code>.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/ss.8.html" target="_blank" rel="noopener noreferrer"><code>ss</code></a>. Seeing what is actually listening.</li>
+          <li><a href="https://man7.org/linux/man-pages/man5/services.5.html" target="_blank" rel="noopener noreferrer"><code>services</code></a> and the <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml" target="_blank" rel="noopener noreferrer">IANA service name and port number registry</a>. The names and numbers in the table.</li>
+          <li><a href="https://git.launchpad.net/ubuntu/+source/openssh/plain/debian/openssh-server.ufw.profile?h=applied/ubuntu/noble" target="_blank" rel="noopener noreferrer">Ubuntu <code>openssh-server</code> UFW profile</a>. The <code>OpenSSH</code> name and <code>ports=22/tcp</code>.</li>
+          <li><a href="https://www.wireguard.com/quickstart/" target="_blank" rel="noopener noreferrer">WireGuard quick start</a>. <code>listen-port 51820</code> as the project’s own example, not a requirement.</li>
+          <li><a href="https://manpages.debian.org/bookworm/netcat-openbsd/nc.1.en.html" target="_blank" rel="noopener noreferrer">OpenBSD <code>nc</code></a>. <code>-v</code>, <code>-z</code>, and <code>-w</code> for the comparison from a second machine.</li>
+          <li><a href="https://docs.fedoraproject.org/en-US/quick-docs/firewalld/" target="_blank" rel="noopener noreferrer">Fedora: firewalld</a>. The other firewall, for machines whose check says it is active.</li>
+          <li><a href="https://www.netfilter.org/about.html#history" target="_blank" rel="noopener noreferrer">netfilter project history</a>. ipfwadm, ipchains, and the iptables redesign. Rusty Russell started the project to replace the Linux 2.2 and 2.0 tools.</li>
+          <li><a href="https://wiki.nftables.org/wiki-nftables/index.php/What_is_nftables%3F" target="_blank" rel="noopener noreferrer">What is nftables?</a> The successor framework, merged in Linux 3.13.</li>
+          <li><a href="https://documentation.ubuntu.com/security/security-features/network/firewall/" target="_blank" rel="noopener noreferrer">Ubuntu: firewalls</a> and the <a href="https://documentation.ubuntu.com/security/security-features/network/firewall/nftables/" target="_blank" rel="noopener noreferrer">nftables page</a>. <code>iptables-nft</code> as the default since Ubuntu 20.10, and UFW as a caller of the iptables commands rather than a second kernel filter. The nftables page says not to combine UFW with rules loaded through <code>nft</code>.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 04, UFW. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>
