@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Applications · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s install of Apache, PHP, and MySQL, kept current, with Let’s Encrypt and Certbot on the public site.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html" aria-current="page">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 09</p>
+      <p class="chapter-kicker">Chapter 09 · The public site</p>
+      <h1>Applications</h1>
+      <p class="deck">Apache is the program a browser talks to. PHP is the language of the pages. MySQL holds the data, and it stays on this machine. Let’s Encrypt issues the certificate for the site’s name. Certbot puts that certificate into Apache and renews it. The long configuration lives in the upstream manuals. This chapter is the install, the update, and the few settings that decide who can connect.</p>
+      <ul class="chapter-meta">
+        <li>About 70 minutes to read</li>
+        <li>A terminal</li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-12">December 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#what-is-already-published">What is already published</a></li>
+          <li><a href="#apache">Apache</a></li>
+          <li><a href="#php">PHP</a></li>
+          <li><a href="#mysql">MySQL</a></li>
+          <li><a href="#lets-encrypt">Let’s Encrypt and Certbot</a></li>
+          <li><a href="#one-certificate">One certificate for the public name</a></li>
+          <li><a href="#keep-them-current">Keep them current</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>See the package versions your distributor has published, before you install anything.</li>
+            <li>Install Apache, PHP, and MySQL from the distributor, and leave MySQL listening on this machine only.</li>
+            <li>Put a Let’s Encrypt certificate on the public name, with one Certbot install, and leave its timer in place.</li>
+            <li>Send later fixes through <a href="software-updates.html">Software updates</a>, and open a port only when <a href="using-ufw.html">Using UFW</a> says that port is the one you serve.</li>
+          </ol>
+        </div>
+        <p>The install commands below were not run on the machine where this page was written. Apache, MySQL, PHP, and Certbot were not installed there. What was read is the package list, and the configuration files inside the packages. Run the installs on a machine you administer, when you mean to serve a site. A laptop that is only reading this chapter can stop after <code>apt-cache policy</code>.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>A remote attacker reaches a service that is listening, and then uses a flaw in the program behind that port. The guides so far are the account, the filesystem, AppArmor, the firewall, the updates, and the service manager. This chapter is the programs those controls are wrapped around. The public face is small on purpose. Browsers come in on ports 80 and 443. PHP runs inside that web server, or in a separate PHP process that only Apache talks to. MySQL answers on <code>127.0.0.1</code>, which is this machine, so the database password does not cross the network at all.</p>
+        <figure class="figure">
+          <svg viewBox="0 0 720 280" role="img" aria-labelledby="stack-title stack-desc">
+            <title id="stack-title">The public site and the database</title>
+            <desc id="stack-desc">A browser connects through ports 80 and 443 to Apache. A Let’s Encrypt certificate sits on that connection. PHP is behind Apache. MySQL is on 127.0.0.1, inside the machine, with no arrow from the network.</desc>
+            <rect x="24" y="28" width="150" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="52" y="66" fill="currentColor" font-size="18" font-family="inherit">Browser</text>
+            <path d="M186 60 H300" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M288 52 L304 60 L288 68" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="196" y="44" fill="currentColor" font-size="14" font-family="inherit">80 and 443</text>
+            <rect x="312" y="28" width="180" height="64" rx="12" fill="none" stroke-width="2" style="stroke: var(--spine)"/>
+            <text x="348" y="66" fill="currentColor" font-size="18" font-family="inherit">Apache</text>
+            <text x="312" y="120" fill="currentColor" font-size="15" font-family="inherit">Let’s Encrypt certificate</text>
+            <path d="M400 104 V156" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M392 144 L400 160 L408 144" fill="none" stroke="currentColor" stroke-width="2"/>
+            <rect x="312" y="168" width="180" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="372" y="206" fill="currentColor" font-size="18" font-family="inherit">PHP</text>
+            <rect x="530" y="168" width="166" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="562" y="198" fill="currentColor" font-size="18" font-family="inherit">MySQL</text>
+            <text x="554" y="220" fill="currentColor" font-size="14" font-family="inherit">127.0.0.1</text>
+            <path d="M492 200 H522" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M510 192 L526 200 L510 208" fill="none" stroke="currentColor" stroke-width="2"/>
+          </svg>
+          <figcaption>The certificate ends at Apache. PHP is the application behind that site. MySQL listens on this computer, so a browser never opens port 3306.</figcaption>
+        </figure>
+        <p class="pull">One certificate. It names the site. It does not name the database.</p>
+        <p>The configuration of each program is a manual the size of a book. Apache’s is the <a href="https://httpd.apache.org/docs/2.4/" target="_blank" rel="noopener noreferrer">2.4 documentation</a>. PHP’s is <a href="https://www.php.net/manual/en/" target="_blank" rel="noopener noreferrer">php.net</a>. MySQL’s is the documentation Ubuntu’s install page links. This chapter keeps three decisions, and sends the rest outward.</p>
+        <ul>
+          <li>The site the public can reach listens on 80 and 443, and the certificate matches its DNS name.</li>
+          <li>PHP on a production site logs errors and does not print them into the page.</li>
+          <li>MySQL’s packaged listen address stays <code>127.0.0.1</code>. The application logs in as its own user, with rights to one database.</li>
+        </ul>
+        <p>On Fedora and RHEL the web server package is <code>httpd</code> and the install command is <code>dnf</code>. The PHP and database package names differ by release. This chapter’s commands are the Debian family: Ubuntu, Debian, and Linux Mint. The behavior, the ports, and the certificate are the same story. The distributor’s manual is the package name when it is not <code>apt</code>.</p>
+
+        <h2 id="what-is-already-published">What is already published</h2>
+        <p><code>apt-cache policy</code> asks what the archives know, and it installs nothing. It was run here. Every package below printed <code>Installed: (none)</code>. The candidate is the version the next install would fetch. Your mirror and your date will differ. The pockets are the point. <code>noble-security</code> is the security archive from <a href="software-updates.html">Software updates</a>. A candidate that appears there is a fix Ubuntu has published. A package that appears only in the original release is the version that shipped, until a later pocket updates it.</p>
+        <figure class="cmd">
+          <figcaption>Look, and do not install. <code>php</code> is the metapackage. <code>php8.3</code> is the version it pulls on this release. A later Ubuntu will use a higher number.</figcaption>
+          <pre><code>apt-cache policy apache2 mysql-server php php8.3 certbot python3-certbot-apache</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Trimmed to the installed line and the candidate. On 6 December 2026, apache2 and php8.3 were in both <code>noble-updates</code> and <code>noble-security</code>. The <code>php</code> metapackage and both Certbot packages were in <code>noble</code> only. Certbot’s archive section is <code>universe</code>.</figcaption>
+          <pre><code>apache2:
+  Installed: (none)
+  Candidate: 2.4.58-1ubuntu8.20
+mysql-server:
+  Installed: (none)
+  Candidate: 8.0.46-0ubuntu0.24.04.5
+php:
+  Installed: (none)
+  Candidate: 2:8.3+93ubuntu2
+php8.3:
+  Installed: (none)
+  Candidate: 8.3.6-0ubuntu0.24.04.14
+certbot:
+  Installed: (none)
+  Candidate: 2.9.0-1
+python3-certbot-apache:
+  Installed: (none)
+  Candidate: 2.9.0-1</code></pre>
+        </figure>
+        <p>MariaDB is a different server. Its package <code>mariadb-server</code> breaks <code>mysql-server-8.0</code>. Install one of them. This chapter installs MySQL, because that is the server the rest of the page configures. The candidate for <code>mariadb-server</code> on the same machine was <code>1:10.11.14-0ubuntu0.24.04.1</code>, also not installed.</p>
+
+        <h2 id="apache">Apache</h2>
+        <p>Ubuntu’s install is two commands: refresh the package index, then install. The index refresh is <code>apt update</code> from Software updates. The package is <code>apache2</code>. The service name on Debian-family systems is <code>apache2</code>. <a href="systemd.html">systemd</a> already used this unit as the example of a graceful reload, and it did not install the package either.</p>
+        <figure class="cmd">
+          <figcaption>Not run on the writing machine. Run it when this computer should answer on ports 80 and 443.</figcaption>
+          <pre><code>sudo apt update
+sudo apt install apache2</code></pre>
+        </figure>
+        <p>Configuration lives in <code>/etc/apache2/</code>. Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/web-services/install-apache2/" target="_blank" rel="noopener noreferrer">Apache how-to</a> is the map of that directory. The package’s default site file, <code>/etc/apache2/sites-available/000-default.conf</code>, is a <code>VirtualHost</code> on port 80 with <code>DocumentRoot /var/www/html</code>. On a fresh install the package’s <code>postinst</code> enables that site with <code>a2ensite</code>. <code>a2ensite</code> and <code>a2enmod</code> are the Debian helpers that turn a site or a module on. They are symlinks to the same program. The pages you publish go under the document root, or under a new site file you enable the same way.</p>
+        <p><code>/etc/apache2/ports.conf</code> in the same package contains <code>Listen 80</code>, and <code>Listen 443</code> when the SSL module is loaded. Using UFW already says a public website stays on 80 and 443. Allow those two. Moving them hides the site from the people you meant to reach.</p>
+        <p>The file <code>default-ssl.conf</code> is a second site, on port 443, and it points at a certificate named snakeoil: <code>/etc/ssl/certs/ssl-cert-snakeoil.pem</code>. That certificate is a local placeholder. A browser will not trust it for a public name. Leave that site disabled. The certificate you want is the one Certbot installs, later in this chapter.</p>
+        <p>After a change to a site file, reload. systemd’s chapter is the reason. <code>systemctl reload apache2</code> is the graceful one, because the unit’s <code>ExecReload</code> is <code>apachectl graceful</code>. <code>systemctl restart apache2</code> is a gap in service. <code>apachectl restart</code> is a different signal, and it is not the command this guide uses.</p>
+        <figure class="cmd">
+          <figcaption>The reload from the systemd chapter. Use it after a site change. Skip it if Apache is not installed.</figcaption>
+          <pre><code>sudo systemctl reload apache2</code></pre>
+        </figure>
+        <p>The packaged <code>security.conf</code> says, in its own words, that changing options such as <code>ServerTokens</code> will not really affect the security of the server. The work that matters is the firewall, the updates, and the certificate. One line in that file is already set in the direction you want: <code>TraceEnable Off</code>. Leave it. AppArmor is the other control. After Apache is installed, <code>sudo aa-status</code> shows whether a profile is confining it. Leave an enforcing profile in place. <a href="using-apparmor.html">Using AppArmor</a> is why that profile exists, and why this guide does not disable it.</p>
+        <p>The rest of Apache, virtual hosts and modules and the log formats, is the <a href="https://httpd.apache.org/docs/2.4/install.html" target="_blank" rel="noopener noreferrer">2.4 install</a> and the <a href="https://httpd.apache.org/docs/2.4/mod/core.html" target="_blank" rel="noopener noreferrer">core module</a> manual. Follow those when a directive on your site is one this page does not name.</p>
+
+        <h2 id="php">PHP</h2>
+        <p>PHP is the language that builds the page. On this Ubuntu release the <code>php</code> metapackage depends on PHP 8.3. Two ways put it behind Apache. <code>libapache2-mod-php</code> is a module inside the Apache process, so it runs under whatever AppArmor profile confines Apache. <code>php-fpm</code> is a separate service, with its own unit and its own profile if the package ships one. The module is the short path. The FPM service is the one to choose when you want PHP’s processes separate from Apache’s. Pick one.</p>
+        <figure class="cmd">
+          <figcaption>The module. Not run here. Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/web-services/install-php/" target="_blank" rel="noopener noreferrer">PHP how-to</a> is this command. <code>php</code> pulls the current version. On this release that is 8.3.</figcaption>
+          <pre><code>sudo apt install php libapache2-mod-php</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The other packaging, if PHP should be its own service. Ubuntu’s how-to stops at the Apache module. Do not install both stacks unless you have read how Apache will choose between them.</figcaption>
+          <pre><code>sudo apt install php php-fpm</code></pre>
+        </figure>
+        <p>The production template shipped in <code>php8.3-common</code> is <code>/usr/lib/php/8.3/php.ini-production</code>. Its values, and the comment above them, are the configuration this chapter cares about. <code>display_errors</code> is <code>Off</code>. <code>display_startup_errors</code> is <code>Off</code>. <code>log_errors</code> is <code>On</code>. The comment says error output can leak database usernames and passwords, and that production should log errors rather than send them to the page. <a href="https://www.php.net/manual/en/errorfunc.configuration.php" target="_blank" rel="noopener noreferrer">PHP’s error-handling configuration</a> is the manual for those directives. The live file for the Apache module is under <code>/etc/php/8.3/apache2/</code> once that SAPI is installed. FPM’s file is under <code>/etc/php/8.3/fpm/</code>. A newer PHP uses a higher directory. <code>ls /etc/php</code> shows the one you have.</p>
+        <p>A development laptop may turn <code>display_errors</code> on while you are the only person who can see the page. A site that answers on 443 leaves the production values. The error log is where you read the failure. The page the visitor receives does not include the query, the password, or the path.</p>
+        <p>PHP does not get its own certificate. It runs on the site Apache is already serving. When that site is HTTPS, the PHP page is HTTPS. Certbot never has to hear the word PHP.</p>
+        <p>PHP fixes arrive often. The version that moves is <code>php8.3</code>, and on this machine its candidate was in <code>noble-security</code>. The metapackage number can sit still while that package updates. <a href="software-updates.html">Software updates</a> is how it gets installed, including the night job. A new PHP release from upstream, 8.4 or whatever comes next, is a packaging change. <code>ls /etc/php</code> and <code>apt-cache policy</code> tell you when the directory name has changed. Read the upstream migration notes before you switch the site. Do not copy a development <code>php.ini</code> over the production one to get there.</p>
+
+        <h2 id="mysql">MySQL</h2>
+        <p>MySQL is the database. Ubuntu’s install command is the one below. The server package depends on <code>mysql-server-8.0</code>. The unit name in that package is <code>mysql.service</code>, with <code>ExecStart=/usr/sbin/mysqld</code>. The unit file has no <code>ExecReload</code> line. A reload request that the unit cannot honor is the case the systemd chapter already described. Ubuntu’s own page restarts MySQL with <code>sudo systemctl restart mysql.service</code> after a change to the listen address. This chapter’s change is to leave that address alone, so the restart is not required for the setting below.</p>
+        <figure class="cmd">
+          <figcaption>Not run here. One database server. Do not also install <code>mariadb-server</code>.</figcaption>
+          <pre><code>sudo apt install mysql-server</code></pre>
+        </figure>
+        <p>The packaged file <code>/etc/mysql/mysql.conf.d/mysqld.cnf</code>, from <code>mysql-server-8.0</code> version <code>8.0.46-0ubuntu0.24.04.5</code>, sets both listen addresses to this machine:</p>
+        <figure class="sample">
+          <figcaption>The listen lines in that package. The comment above them says the default is to listen only on localhost. The port line in the same file is commented, so MySQL’s own default of 3306 applies. Confirm with <code>ss</code> after you install.</figcaption>
+          <pre><code>bind-address            = 127.0.0.1
+mysqlx-bind-address     = 127.0.0.1</code></pre>
+        </figure>
+        <p>Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/databases/install-mysql/" target="_blank" rel="noopener noreferrer">MySQL how-to</a> shows the opposite edit as an example of opening the server: change <code>bind-address</code> to a LAN address such as <code>192.168.0.5</code>. That is how a database becomes reachable from other machines. This guide does not want that. Leave the packaged addresses. Using UFW already says to leave port 3306 closed when the database is only for programs on this computer. A listener on <code>127.0.0.1</code> needs no inbound allow. The X plugin port, 33060, is the second line. It stays on localhost with that file.</p>
+        <p>The how-to’s account for local administration is <code>'root'@'localhost'</code>. You reach it with <code>sudo mysql -u root</code>. MySQL asks for no password because the account authenticates with <code>auth_socket</code>: the Unix user <code>root</code>, which <code>sudo</code> gave you, is the credential. That root account is for administration. The PHP site does not use it.</p>
+        <p>An application gets its own account, limited to the database it uses. Ubuntu’s page shows the password plugin MySQL 8 provides:</p>
+        <figure class="sample">
+          <figcaption>The shape of Ubuntu’s command. <code>app</code> and <code>appdb</code> are names you choose. <code>BY RANDOM PASSWORD</code> is Ubuntu’s form that lets MySQL generate the password and print it once. The <code>GRANT</code> line is narrower than the how-to’s illustration, which grants <code>SELECT</code> on <code>*.*</code>. Name one database, and name the operations the application actually performs.</figcaption>
+          <pre><code>CREATE USER 'app'@'localhost' IDENTIFIED WITH caching_sha2_password BY RANDOM PASSWORD;
+GRANT SELECT, INSERT, UPDATE, DELETE ON appdb.* TO 'app'@'localhost';</code></pre>
+        </figure>
+        <p>The password is printed once. Store it where the PHP process can read it, and where the web server will not hand it to a visitor. That means a file outside <code>/var/www/html</code>, with a mode from <a href="the-filesystem.html">The filesystem</a>. The generator in <a href="signing-in.html">Signing in</a> is the other way to make the password, if you would rather not use <code>RANDOM PASSWORD</code>. Either way, the account is <code>'app'@'localhost'</code>. The host part is this machine. It matches a server that is not listening on the network.</p>
+        <p>The package also ships an AppArmor profile at <code>/etc/apparmor.d/usr.sbin.mysqld</code>. Leave it enforced. A profile complaint after you move the data directory is a reason to read the AppArmor chapter, and it is not a reason to disable the profile.</p>
+        <p>Certbot does not configure MySQL. While the server listens on <code>127.0.0.1</code>, there is no network connection to protect and no public name to put on a certificate. If a second machine must connect, that is a different and smaller project: one source address in the firewall, TLS as the database manual describes it, and an account whose host is that client rather than <code>localhost</code>. The Let’s Encrypt certificate for the website is still the wrong file to drop into that project. Before you change <code>bind-address</code>, follow the link on Ubuntu’s how-to into MySQL’s manual, including the chapter on encrypted connections. Then come back to Using UFW and open 3306 only from that one address.</p>
+        <p>A backup of the database is a dump, then a copy. <code>mysqldump</code> comes with <code>mysql-server</code>. Ubuntu’s how-to describes it as the tool for smaller databases. The dump file is what <a href="backups.html">Backups</a> copies with rsync over SSH. Copying <code>/var/lib/mysql</code> out from under a running server is not the practice. Ubuntu’s restore examples that delete that directory are a recovery procedure, for a machine you are rebuilding on purpose, and they are not a step in this chapter.</p>
+
+        <h2 id="lets-encrypt">Let’s Encrypt and Certbot</h2>
+        <p>Let’s Encrypt is a certificate authority run by the Internet Security Research Group. A certificate authority signs a certificate that binds a public key to a DNS name. Browsers already trust Let’s Encrypt, so a visitor does not have to click through a warning. On 2 December 2025 Matthew McPherrin wrote that Let’s Encrypt issues certificates valid for 90 days, and that this lifetime will be cut in half, to 45 days, by 2028. The schedule in that post is the one to remember.</p>
+        <ul>
+          <li>10 February 2027: the default classic profile switches to 64-day certificates, with a 10-day authorization reuse period. This hits everyone who has not opted into another profile.</li>
+          <li>16 February 2028: the classic profile switches to 45-day certificates, with a 7-hour authorization reuse period.</li>
+        </ul>
+        <p><a href="https://letsencrypt.org/docs/cert-lifetimes/" target="_blank" rel="noopener noreferrer">Let’s Encrypt’s certificate lifetimes page</a>, updated 22 July 2026, is the short statement of the same plan. The default is still 90 days, and it has been since the 2015 launch. A 6-day certificate is optional. Industry rules cap a publicly trusted certificate at 47 days starting 15 March 2029. Let’s Encrypt will reduce its maximum to 45 days by February 2028. The February 2027 step, 64 days, is the date from the December 2025 post.</p>
+        <p>The dates apply to certificates issued after the change. A certificate you already hold keeps the lifetime it was given. The post’s “Action required” section says most people who renew automatically have nothing to reconfigure, and then it names the check: the client has to renew on a schedule that still works when the certificate is shorter. A job that renews every 60 days will no longer be enough. Renewing about two thirds of the way through the lifetime is the example they give of a schedule that still works. Renewing by hand is the schedule they do not recommend, because you would have to remember it more often.</p>
+        <p>Certbot is the client Ubuntu documents, and the client this chapter uses. There are two install paths. Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/security/obtain-tls-certificates/" target="_blank" rel="noopener noreferrer">TLS certificates page</a> says to install it from the snap store, with <code>sudo snap install --classic certbot</code>. This chapter uses the apt packages, so the same update system that patches Apache also carries Certbot. Pick one path. Installing both means two schedulers renewing the same files under <code>/etc/letsencrypt</code>.</p>
+        <figure class="cmd">
+          <figcaption>The apt path. Not run here. <code>python3-certbot-apache</code> is the plugin that edits Apache’s configuration. The EFF’s <a href="https://certbot.eff.org/instructions" target="_blank" rel="noopener noreferrer">instructions</a> are the page that lists every install method, including the snap.</figcaption>
+          <pre><code>sudo apt install certbot python3-certbot-apache</code></pre>
+        </figure>
+        <p>The <code>certbot</code> package at version <code>2.9.0-1</code> ships a systemd timer and a cron file. The timer is the one that runs on Ubuntu and Mint, because the cron file refuses to run when <code>/run/systemd/system</code> exists. These are the lines in the package:</p>
+        <figure class="sample">
+          <figcaption><code>certbot.timer</code> and the <code>ExecStart</code> of <code>certbot.service</code>, from the 2.9.0-1 package. Twice a day, at midnight and noon, plus a random delay of up to twelve hours. <code>Persistent=true</code> means a missed run happens after the machine comes back.</figcaption>
+          <pre><code>Description=Run certbot twice daily
+OnCalendar=*-*-* 00,12:00:00
+RandomizedDelaySec=43200
+Persistent=true
+
+ExecStart=/usr/bin/certbot -q renew --no-random-sleep-on-renew</code></pre>
+        </figure>
+        <p>The cron file’s comment says renewal occurs only when expiration is within 30 days. That window is what version 2.9.0 will use. A 90-day certificate renews about a month before it expires. A 64-day certificate, after February 2027, still falls inside a 30-day window with time to spare. A 45-day certificate, after February 2028, renews around day 15 if the timer is running. You do not have to replace Certbot before those dates for the arithmetic to work. You do have to leave the twice-daily timer enabled. A calendar job you add beside it, set to 60 days, is the pattern Let’s Encrypt says will fail. Do not add that job. The package already has the schedule.</p>
+        <p>Let’s Encrypt also recommends ACME Renewal Information, ARI, so the certificate authority can tell the client when to renew. The 2.9.0 package on this Ubuntu release is older than that recommendation. The timer above is the compatible behavior it does have. When you choose the snap, or a newer apt package, because <code>apt-cache policy</code> shows one, read that version’s notes for ARI. Until then, twice a day is the habit that covers the shorter lifetimes.</p>
+        <p>Issuing the certificate is one interactive command. It asks for an email address, agreement to the terms, and the names the certificate should carry. It has to be a real DNS name that points at this machine. <code>example.invalid</code> will not work. A machine at home, behind a router that does not forward port 80, usually cannot complete the check. Ubuntu’s TLS page says port 80 must be reachable from the internet during issuance and renewal, because that is how the HTTP-01 challenge proves you control the name.</p>
+        <figure class="cmd">
+          <figcaption>Not run here. Run it once, on the server, after Apache answers on port 80 and the DNS name points at this machine. Read the prompts. If it fails, read the error. Let’s Encrypt <a href="https://letsencrypt.org/docs/rate-limits/" target="_blank" rel="noopener noreferrer">limits how often a name can ask</a>, so repeating the command in a loop spends that limit.</figcaption>
+          <pre><code>sudo certbot --apache</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>A renewal rehearsal. It talks to Let’s Encrypt’s staging service and does not replace the live certificate. The timer is what renews the real one.</figcaption>
+          <pre><code>sudo certbot renew --dry-run</code></pre>
+        </figure>
+        <p>Certbot’s Apache plugin writes the certificate paths into the site and reloads Apache. After it succeeds, the public site is the HTTPS one. Port 80 stays open because renewal still uses it, and because visitors who type the bare name should be redirected. The redirect itself is a few lines in the Apache manual. Certbot can add them during <code>--apache</code> if you accept that prompt.</p>
+
+        <h2 id="one-certificate">One certificate for the public name</h2>
+        <p>The certificate belongs to the name the browser requests. Apache presents it. That is the whole of “Let’s Encrypt” for this stack.</p>
+        <ul>
+          <li>Apache terminates TLS. The private key of the certificate stays on this machine, in the directory Certbot manages, with the permissions the package set. <a href="cryptography.html">Cryptography</a> is why that file is a secret. <a href="backups.html">Backups</a> is why a copy of it is also a secret.</li>
+          <li>PHP is the page behind that site. It does not listen with its own certificate. A form that posts a password posts it inside the HTTPS session Apache already opened.</li>
+          <li>MySQL stays on <code>127.0.0.1</code>. The database password travels from PHP to MySQL on the local socket or the local port, and it does not travel to the visitor. Certbot’s Apache plugin does not edit <code>mysqld.cnf</code>.</li>
+        </ul>
+        <p><a href="backups.html#ftp">Backups</a> made the matching point for file copies. rsync uses SSH. NFS uses Kerberos or a tunnel. Samba uses SMB encryption. Those are not Let’s Encrypt. The certificate authority is for the public name. The file protocols have their own transports. A site that is careful about one and careless about the other has locked the front door and left the file share open.</p>
+
+        <h2 id="keep-them-current">Keep them current</h2>
+        <p>The install is the start. The fixes are <a href="software-updates.html">Software updates</a>: <code>apt update</code>, <code>apt upgrade</code>, and the night job with unattended-upgrades. Apache, PHP, and MySQL are ordinary Debian packages. When Ubuntu publishes a fix in <code>noble-security</code>, that job can install it, including a restart when the unit needs one. A new port after an upgrade is a firewall question again. Read <code>ss</code> before you allow anything new.</p>
+        <p>Certbot from apt is updated the same way, when the archive has a newer package. On the writing machine the only candidate was <code>2.9.0-1</code> from <code>noble/universe</code>, the version dated February 2024 in the package file. If <code>apt-cache policy certbot</code> stays on that version while you want a newer client, the snap path on Ubuntu’s TLS page is the other maintained install. Switch by picking one, not by adding the second beside the first. The EFF instructions are the chooser.</p>
+        <p>A package that starts listening is also an AppArmor event. <code>aa-status</code> after the install should show the web server and <code>mysqld</code> confined, if those profiles are on the machine. The MySQL profile is in the package. Apache’s profile shows up in <code>aa-status</code> when the packaging has enabled it. Leave both enforcing.</p>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li><code>apt-cache policy</code> before an install. The candidate line is the version you are about to trust.</li>
+          <li>Install <code>mysql-server</code> or MariaDB, and not both. MariaDB’s package breaks <code>mysql-server-8.0</code>.</li>
+          <li>Leave MySQL on <code>127.0.0.1</code>. Leave port 3306 closed. The application account is <code>@'localhost'</code>, and it is not <code>root</code>.</li>
+          <li>PHP in production logs errors and does not display them. The template that says so is <code>php.ini-production</code>.</li>
+          <li>Reload Apache with <code>systemctl reload apache2</code>. The snakeoil site is not the public certificate.</li>
+          <li>One Certbot. The apt packages and the timer, or the snap Ubuntu documents. The timer runs twice a day. A 60-day calendar job will not survive the shorter certificates.</li>
+          <li>The certificate needs a real DNS name and port 80 reachable from the internet. A failed attempt is an error to read, not a loop to run.</li>
+          <li>Updates, the firewall, and AppArmor still apply after the install. A new listener is a chapter you have already read.</li>
+        </ul>
+        <p>You now have the public site in one picture. Apache answers. PHP builds the page. MySQL stays local. Certbot renews the certificate for the name. The manuals linked from each section are where a setting this page did not name gets decided.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Apache</dt>
+          <dd>The web server. On Debian-family systems the package and the unit are <code>apache2</code>. It listens for browsers and serves the files under a document root, or hands the request to PHP.</dd>
+          <dt>Document root</dt>
+          <dd>The directory Apache maps to the site. Ubuntu’s default site uses <code>/var/www/html</code>.</dd>
+          <dt>PHP</dt>
+          <dd>The language that generates the page. The module runs inside Apache. PHP-FPM is a separate service. Production logs errors and does not print them.</dd>
+          <dt>MySQL</dt>
+          <dd>The database server this chapter installs. The packaged listen address is <code>127.0.0.1</code>. MariaDB is a different package.</dd>
+          <dt>auth_socket</dt>
+          <dd>MySQL authentication that trusts the Unix user. Local <code>root</code> uses it, via <code>sudo mysql -u root</code>, and has no MySQL password.</dd>
+          <dt>Certificate</dt>
+          <dd>A signed statement that a public key belongs to a DNS name. Browsers trust it because they trust the authority that signed it.</dd>
+          <dt>Let’s Encrypt</dt>
+          <dd>A certificate authority that issues those certificates for free, on a short lifetime, so they can be renewed automatically.</dd>
+          <dt>Certbot</dt>
+          <dd>The client that asks Let’s Encrypt for a certificate, installs it into Apache, and renews it from a timer.</dd>
+          <dt>ACME</dt>
+          <dd>The protocol Certbot speaks to the certificate authority. HTTP-01 is the check that uses port 80 to prove you control the name.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide is the account, the filesystem, AppArmor, the firewall, the packages, the service manager, a public key, a copy on another machine, and now the site those controls were built to protect. The manuals below are the configuration this chapter pointed at and did not copy.</p>
+        <ol>
+          <li><a href="software-updates.html">Software updates</a>, the night job included, so Apache, PHP, MySQL, and the apt Certbot keep receiving fixes.</li>
+          <li><a href="using-ufw.html">Using UFW</a>. Allow 80 and 443 for the public site. Leave 3306 closed.</li>
+          <li><a href="systemd.html">systemd</a>, for <code>reload</code> versus <code>restart</code> on <code>apache2</code>, and for a unit that has no <code>ExecReload</code>.</li>
+          <li><a href="using-apparmor.html">Using AppArmor</a>, if <code>aa-status</code> shows a profile in complain mode or a denial you need to read.</li>
+          <li><a href="backups.html">Backups</a>, for the <code>mysqldump</code> file and for the certificate’s private key.</li>
+          <li>Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/web-services/install-apache2/" target="_blank" rel="noopener noreferrer">Apache</a>, <a href="https://ubuntu.com/server/docs/how-to/web-services/install-php/" target="_blank" rel="noopener noreferrer">PHP</a>, <a href="https://ubuntu.com/server/docs/how-to/databases/install-mysql/" target="_blank" rel="noopener noreferrer">MySQL</a>, and <a href="https://ubuntu.com/server/docs/how-to/security/obtain-tls-certificates/" target="_blank" rel="noopener noreferrer">TLS</a> how-tos, and the <a href="https://httpd.apache.org/docs/2.4/" target="_blank" rel="noopener noreferrer">Apache 2.4 manual</a>, when a directive needs the long form.</li>
+          <li><a href="https://letsencrypt.org/2025/12/02/from-90-to-45" target="_blank" rel="noopener noreferrer">Let’s Encrypt, 2 December 2025</a>, when the 2027 and 2028 dates need the authority’s wording.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>Checked on Linux Mint 22.3, whose Ubuntu packages are noble. <code>apt-cache policy</code> was run on 6 December 2026 and is the sample above. Nothing from that list was installed. The Apache, PHP, MySQL, and Certbot files quoted here were read from the package archives after <code>apt-get download</code>, and the downloaded <code>.deb</code> files were deleted. They were not unpacked into <code>/etc</code>. The Apache files are from <code>apache2</code> <code>2.4.58-1ubuntu8.20</code>, including <code>000-default.conf</code>, <code>ports.conf</code>, <code>security.conf</code>, <code>default-ssl.conf</code>, and the <code>postinst</code> that enables <code>000-default</code> on a fresh install. The PHP production values are from <code>php8.3-common</code> <code>8.3.6-0ubuntu0.24.04.14</code>, file <code>/usr/lib/php/8.3/php.ini-production</code>. The MySQL listen lines, the unit, and the AppArmor profile are from <code>mysql-server-8.0</code> <code>8.0.46-0ubuntu0.24.04.5</code>. The Certbot timer, service, and cron comment are from <code>certbot</code> <code>2.9.0-1</code>. <code>mariadb-server</code>’s package metadata breaks <code>mysql-server-8.0</code>.</p>
+        <ul class="sources">
+          <li><a href="https://ubuntu.com/server/docs/how-to/web-services/install-apache2/" target="_blank" rel="noopener noreferrer">Ubuntu: install Apache2</a>. <code>sudo apt update</code> and <code>sudo apt install apache2</code>. Configuration is under <code>/etc/apache2/</code>.</li>
+          <li><a href="https://httpd.apache.org/docs/2.4/" target="_blank" rel="noopener noreferrer">Apache HTTP Server 2.4 documentation</a>, including the <a href="https://httpd.apache.org/docs/2.4/install.html" target="_blank" rel="noopener noreferrer">install</a> and <a href="https://httpd.apache.org/docs/2.4/mod/core.html" target="_blank" rel="noopener noreferrer">core</a> pages, and the <a href="https://httpd.apache.org/docs/2.4/stopping.html" target="_blank" rel="noopener noreferrer">stopping and restarting</a> page already used in the systemd chapter.</li>
+          <li><a href="https://ubuntu.com/server/docs/how-to/web-services/install-php/" target="_blank" rel="noopener noreferrer">Ubuntu: install PHP</a>. <code>sudo apt install php libapache2-mod-php</code>. The how-to pairs PHP with Apache. The <code>php-fpm</code> command in this chapter is the separate-service alternative, and the how-to does not describe it.</li>
+          <li><a href="https://www.php.net/manual/en/errorfunc.configuration.php" target="_blank" rel="noopener noreferrer">PHP: error handling and logging configuration</a>. <code>display_errors</code> and <code>log_errors</code>. The production file in the Ubuntu package sets display off and logging on, and its comment warns that a displayed error can leak a database username and password.</li>
+          <li><a href="https://ubuntu.com/server/docs/how-to/databases/install-mysql/" target="_blank" rel="noopener noreferrer">Ubuntu: install MySQL</a>. <code>sudo apt install mysql-server</code>. Local root is <code>'root'@'localhost'</code>, reached with <code>sudo mysql -u root</code>, authenticated by <code>auth_socket</code>. <code>CREATE USER ... IDENTIFIED WITH caching_sha2_password</code> is the password form, including <code>BY RANDOM PASSWORD</code>. The how-to’s example of a network listener changes <code>bind-address</code> in <code>/etc/mysql/mysql.conf.d/mysqld.cnf</code>. This chapter leaves the packaged value. <code>mysqldump</code> is the backup tool the same page describes for smaller databases. The how-to links MySQL’s own manual for a connection that leaves the machine. That manual’s address did not open when these citations were checked, so this chapter does not repeat it.</li>
+          <li><a href="https://ubuntu.com/server/docs/how-to/security/obtain-tls-certificates/" target="_blank" rel="noopener noreferrer">Ubuntu: obtain TLS certificates</a>. Certbot, installed there as a snap with <code>sudo snap install --classic certbot</code>. Port 80 has to be reachable from the internet for issuance and renewal.</li>
+          <li><a href="https://certbot.eff.org/instructions" target="_blank" rel="noopener noreferrer">EFF Certbot instructions</a>. The install chooser. Use it to pick one method.</li>
+          <li><a href="https://letsencrypt.org/2025/12/02/from-90-to-45" target="_blank" rel="noopener noreferrer">Let’s Encrypt: Decreasing Certificate Lifetimes to 45 Days</a>, Matthew McPherrin, 2 December 2025. Certificates are 90 days today. On 10 February 2027 the classic profile becomes 64 days. On 16 February 2028 it becomes 45 days. A hardcoded 60-day renewal will not be enough. About two thirds of the lifetime is the example of a schedule that still works. ARI is the recommended signal. Renewing by hand is not recommended.</li>
+          <li><a href="https://letsencrypt.org/docs/cert-lifetimes/" target="_blank" rel="noopener noreferrer">Let’s Encrypt: certificate lifetimes</a>, updated 22 July 2026. The default is still 90 days, unchanged since the 2015 launch. A 6-day certificate is optional. Industry rules cap publicly trusted certificates at 47 days from 15 March 2029. Let’s Encrypt will reduce its maximum to 45 days by February 2028.</li>
+          <li><a href="https://letsencrypt.org/docs/rate-limits/" target="_blank" rel="noopener noreferrer">Let’s Encrypt: rate limits</a>, updated 5 August 2026. A name can ask only so often. Renewals are meant to stay inside the limit. A loop of failed issuance is how a name spends it. The staging environment is the place to test a client.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener noreferrer"><code>systemctl</code></a> and the Apache unit quoted in <a href="systemd.html">systemd</a>. <code>reload</code> is graceful. The MySQL unit in the 8.0.46 package has no <code>ExecReload</code>.</li>
+          <li><a href="using-ufw.html">Using UFW</a>. Ports 80 and 443 for the public site. Port 3306 stays closed for a database on this computer.</li>
+          <li><a href="using-apparmor.html">Using AppArmor</a>. The MySQL package ships <code>/etc/apparmor.d/usr.sbin.mysqld</code>. A profile that is enforcing stays enforcing.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 09, applications. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

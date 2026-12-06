@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>systemd · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through systemd: start, stop, restart, and reload, Apache’s graceful reload as the example, and a unit file you write yourself.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html" aria-current="page">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 06</p>
+      <p class="chapter-kicker">Chapter 06 · Services</p>
+      <h1>systemd</h1>
+      <p class="deck">The programs from the last chapter stay running until something starts them, reloads them, or replaces them. This chapter is that something: the service manager, the difference between a reload and a restart, and a small unit file you write yourself.</p>
+      <ul class="chapter-meta">
+        <li>About 65 minutes to read</li>
+        <li>A terminal and <code>sudo</code></li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#look-first">Look first</a></li>
+          <li><a href="#the-commands">The commands</a></li>
+          <li><a href="#apache">Apache, as the example</a></li>
+          <li><a href="#a-unit-of-your-own">A unit of your own</a></li>
+          <li><a href="#if-you-run-one">If you run a web server or a database</a></li>
+          <li><a href="#how-linux-got-here">How Linux got here</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Confirm this machine boots with systemd, and read one unit’s status.</li>
+            <li>Separate <code>reload</code>, <code>restart</code>, and <code>daemon-reload</code>.</li>
+            <li>See why Apache’s graceful reload is <code>systemctl reload</code>, and why <code>systemctl restart</code> is a different action.</li>
+            <li>Write a unit that only sleeps, start it, watch reload fail, restart it, and remove it.</li>
+            <li>Know where to read further if a web server or a database is already installed.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. The practice unit runs <code>sleep</code>. It opens no port. It is removed at the end of the chapter. Leave SSH, the firewall, AppArmor, and the update timers alone while you learn the verbs. Those units are already doing work.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>The kernel starts one program and gives it process number 1. That program is init. Everything else is its descendant. When a service crashes, when a laptop lid closes, when a package wants a daemon running after boot, process 1 is the program that was asked.</p>
+        <p>On the distributions this guide has been using, that program is systemd. A unit is the file that tells it about one job: a service, a socket, a timer, or a target that groups other units. You have already edited two of them. <a href="signing-in.html">Signing in</a> restarted <code>ssh.socket</code> after <code>daemon-reload</code>, because on current Ubuntu the socket is what listens. <a href="software-updates.html">Software updates</a> moved <code>apt-daily.timer</code> and <code>apt-daily-upgrade.timer</code> to 02:00 with a drop-in, then ran <code>daemon-reload</code> so systemd would read the new clock.</p>
+        <p class="pull">Reload asks the program. Restart replaces the process. <code>daemon-reload</code> asks systemd.</p>
+        <p>Those three are easy to mix up because the word “reload” sounds like it should cover every file you just saved. It does not. <code>systemctl reload</code> asks the running service to reread <em>its</em> configuration. <code>systemctl daemon-reload</code> tells systemd to reread unit files. <code>systemctl restart</code> stops the service and starts it again. The <a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener noreferrer"><code>systemctl</code> manual</a> uses Apache for this exact warning: reload rereads Apache’s configuration in the web server, and it leaves the <code>apache.service</code> unit file alone.</p>
+
+        <h2 id="look-first">Look first</h2>
+        <p>Ask who process 1 is before you type a service command. <code>systemd</code> means this chapter applies. Another name means a different init, and the commands below are the wrong ones.</p>
+        <figure class="cmd">
+          <figcaption>The program in process 1, and whether <code>systemctl</code> is installed.</figcaption>
+          <pre><code>ps -p 1 -o comm=
+command -v systemctl</code></pre>
+        </figure>
+        <p><code>systemd</code> is the answer on Ubuntu, Debian, Linux Mint, Fedora, RHEL, and openSUSE. <code>openrc</code> or something else is a reason to stop and read that system’s own manual. The history section names two distributions that boot a different init on purpose.</p>
+        <p>Status is the picture of one unit right now. The manual’s own sample is a Bluetooth service. Here is the same shape filled in for the practice unit from later in this chapter. The time, the process number, and the memory are an example. Yours will differ. This output was not taken from a running unit.</p>
+        <figure class="sample">
+          <figcaption>Example of <code>systemctl status guide-demo.service</code> after a successful start. The dot is green when the terminal supports color and the unit is active.</figcaption>
+          <pre><code>● guide-demo.service - Security guide demo, a sleep that listens on nothing
+     Loaded: loaded (/etc/systemd/system/guide-demo.service; enabled; preset: enabled)
+     Active: active (running) since Wed 2026-11-22 14:02:11 UTC; 8s ago
+   Main PID: 2411 (sleep)
+      Tasks: 1 (limit: 4480)
+     Memory: 180.0K (peak: 480.0K)
+        CPU: 2ms
+     CGroup: /system.slice/guide-demo.service
+             └─2411 /usr/bin/sleep infinity</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">What you see</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>●</code></td>
+                <td>A summary of the state. The manual’s colors: green dot for active, white circle for inactive, red cross for failed, green circular arrow while a reload is in progress.</td>
+              </tr>
+              <tr>
+                <td><code>Loaded:</code></td>
+                <td><code>loaded</code> means systemd has the unit in memory. The path is the file it used. <code>enabled</code> means boot is allowed to start it. <code>disabled</code> means it will not start at boot, and it can still be running because you started it by hand. <code>not-found</code> means there is no file.</td>
+              </tr>
+              <tr>
+                <td><code>Active: active (running)</code></td>
+                <td>The process is up. <code>inactive (dead)</code> means it is stopped. <code>failed</code> means it crashed, exited with an error, or timed out. The cause is in the log.</td>
+              </tr>
+              <tr>
+                <td><code>Main PID</code></td>
+                <td>The main process. After a restart this number changes, because the old process is gone and a new one was started.</td>
+              </tr>
+              <tr>
+                <td><code>CGroup</code></td>
+                <td>The control group: the set of processes systemd counts as belonging to this unit. For this demo there is one, <code>sleep</code>.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The lines under that block, when a unit has any, are the latest journal entries. <code>journalctl -u NAME</code> is the longer form of the same log. Status is the current run. The journal is where earlier runs, including previous boots, are kept.</p>
+        <figure class="cmd">
+          <figcaption>A unit you already depend on, read only. This does not restart it.</figcaption>
+          <pre><code>systemctl status systemd-journald.service --no-pager --lines=5</code></pre>
+        </figure>
+        <p><code>systemctl cat NAME</code> prints the unit file on disk, and any drop-in next to it. The manual warns that the file on disk can be newer than the copy systemd is using, until you run <code>daemon-reload</code>. Read the file, then reload the manager, then trust the commands that act on it.</p>
+
+        <h2 id="the-commands">The commands</h2>
+        <p>Every one of these takes a unit name. <code>guide-demo</code> and <code>guide-demo.service</code> are the same service. systemd adds <code>.service</code> when you leave the suffix off.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Command</th>
+                <th scope="col">What it does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>systemctl start NAME</code></td>
+                <td>Run it now. Boot is a separate question.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl stop NAME</code></td>
+                <td>Stop it now. A unit that something else keeps triggering will say so.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl restart NAME</code></td>
+                <td>Stop it, then start it. If it was not running, this starts it.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl reload NAME</code></td>
+                <td>Ask the running service to reread its own configuration. The unit needs an <code>ExecReload=</code> line, or the job is refused. A stopped service cannot reload: there is no process to hand the file to.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl try-reload-or-restart NAME</code></td>
+                <td>Reload if the unit supports it. Otherwise stop and start. If the unit is not running, do nothing.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl daemon-reload</code></td>
+                <td>Rerun generators, reread every unit file, and rebuild the dependency tree. Services keep running. Sockets systemd is listening on stay open. This is the command after you edit a unit.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl enable NAME</code></td>
+                <td>Create the symlinks in the <code>[Install]</code> section, so boot can start the unit. Then systemd reloads its own configuration. The service is not started. <code>enable --now</code> enables and starts.</td>
+              </tr>
+              <tr>
+                <td><code>systemctl disable NAME</code></td>
+                <td>Remove those symlinks. A running process keeps running until you stop it.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Enabling and starting are separate. A unit can be enabled and stopped, or started and disabled. Disabled means the next boot will not start it. It says nothing about the process that is already there.</p>
+        <p>A packaged unit lives under <code>/usr/lib/systemd/system</code>. A package update is allowed to replace that file. Your file lives under <code>/etc/systemd/system</code>, which the <a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.unit.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.unit</code> manual</a> lists ahead of the packaged directory. For a small change to a unit the distribution shipped, <code>systemctl edit NAME</code> opens a drop-in in <code>/etc/systemd/system/NAME.d/</code>. That is the same shape as the apt timer files. For a unit that is yours from the first line, you write the whole file in <code>/etc/systemd/system</code>. Copying a packaged unit over the top and editing the copy replaces the whole thing, including every later improvement the package ships. Save that for the day you mean to take the unit over.</p>
+
+        <h2 id="apache">Apache, as the example</h2>
+        <p>Apache is the example because its unit file shows the difference in three lines, and because a web server is where a clumsy restart drops someone’s download. This chapter does not install Apache. <a href="applications.html">Applications</a> is the install, when you want the site itself. If the package is absent, read the quoted unit and skip the live commands.</p>
+        <figure class="cmd">
+          <figcaption>Whether a unit file is installed. “No files found” means skip the live Apache commands. Do not install the package to follow this section.</figcaption>
+          <pre><code>systemctl cat apache2.service
+systemctl cat httpd.service</code></pre>
+        </figure>
+        <p>The name depends on the family. Ubuntu, Debian, and Linux Mint ship <code>apache2.service</code>. Fedora and RHEL ship <code>httpd.service</code>. Ask with the two <code>cat</code> lines. The one that prints a file is the one on this machine.</p>
+        <p>Ubuntu 24.04’s packaged unit, from the noble branch, says this in its service section:</p>
+        <figure class="profile">
+          <figcaption>The <code>[Service]</code> lines of <code>apache2.service</code> on Ubuntu 24.04. The file on a machine that has the package is <code>systemctl cat apache2</code>.</figcaption>
+          <pre><code>[Service]
+Type=forking
+Environment=APACHE_STARTED_BY_SYSTEMD=true
+ExecStart=/usr/sbin/apachectl start
+ExecStop=/usr/sbin/apachectl graceful-stop
+ExecReload=/usr/sbin/apachectl graceful
+KillMode=mixed
+PrivateTmp=true
+Restart=on-abort
+OOMPolicy=continue</code></pre>
+        </figure>
+        <p>Apache’s own manual describes four signals to the parent process. The parent is the one process you signal. The children are the ones serving requests.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Apache’s name</th>
+                <th scope="col">Signal</th>
+                <th scope="col">What the parent does</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>stop</code></td>
+                <td><code>TERM</code></td>
+                <td>Kill the children now. Requests in progress die. The parent exits.</td>
+              </tr>
+              <tr>
+                <td><code>graceful</code></td>
+                <td><code>USR1</code></td>
+                <td>Ask the children to finish the current request, then exit. The parent stays, rereads the configuration, and starts new children. New connections wait with the kernel during the handoff.</td>
+              </tr>
+              <tr>
+                <td><code>restart</code></td>
+                <td><code>HUP</code></td>
+                <td>Kill the children now, the way <code>TERM</code> does. The parent stays, rereads the configuration, and starts new children. Requests in progress die.</td>
+              </tr>
+              <tr>
+                <td><code>graceful-stop</code></td>
+                <td><code>WINCH</code></td>
+                <td>Stop listening. Children finish the current request. Then the parent exits.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Apache’s manual calls the <code>USR1</code> signal a graceful restart. Ubuntu’s unit wires that signal to <code>ExecReload=</code>. So the systemd command for the graceful one is <code>systemctl reload apache2</code>. The parent stays up. A download that has already started is allowed to finish. A syntax error in the configuration is checked first, and Apache refuses the reload rather than going down with a bad file.</p>
+        <p><code>systemctl restart apache2</code> is systemd’s stop, then systemd’s start. The stop line on this unit is <code>apachectl graceful-stop</code>. The parent stops accepting new connections, current requests finish, and the process exits. systemd then starts Apache again. The finish-the-current-request part is still there. The difference is the gap. Nothing is listening between the exit and the new start. A visitor in that gap gets a failure.</p>
+        <p>There is a third command, and the shared word is the trap. <code>apachectl restart</code> is Apache’s <code>HUP</code>. The parent stays, and the children are killed immediately. That is not what <code>systemctl restart</code> does. On Ubuntu 24.04, typing <code>apachectl restart</code> or <code>apachectl graceful</code> yourself signals Apache directly. Those two branches of <code>apachectl</code> do not call <code>systemctl</code>. The <code>start</code> branch does, when process 1 is systemd, so that a server started by hand is still a server systemd is tracking. When the unit is what owns Apache, the command you type is <code>systemctl</code>. The unit is what calls <code>apachectl</code>.</p>
+        <figure class="cmd">
+          <figcaption>On a machine where <code>apache2</code> is already installed and running. Reload is the graceful one. Skip this block when <code>cat</code> found no file.</figcaption>
+          <pre><code>systemctl status apache2.service --no-pager --lines=5
+sudo systemctl reload apache2.service
+systemctl status apache2.service --no-pager --lines=5</code></pre>
+        </figure>
+        <div class="note careful">
+          <p class="note-label">Do not practice the restart on a live site</p>
+          <p><code>systemctl restart apache2</code> is a real gap in service. Use it when a change cannot be applied by a reload, and when you can stand the gap: a maintenance window, or a machine nobody else is using. This chapter never asks you to run it.</p>
+        </div>
+        <p>Fedora and RHEL spell the same idea with the <code>httpd</code> binary. The unit in Fedora’s rawhide branch, which can be newer than a given Fedora release, has <code>ExecReload=/usr/sbin/httpd $OPTIONS -k graceful</code> and <code>KillSignal=SIGWINCH</code>. <code>-k graceful</code> is the <code>USR1</code> reload. <code>SIGWINCH</code> is the graceful stop, so <code>systemctl stop httpd</code> and the stop half of <code>systemctl restart httpd</code> wait for current requests before the process exits. <code>systemctl cat httpd</code> is the file on the machine in front of you. The rawhide copy is the illustration.</p>
+        <p>nginx follows the same pattern in one sentence. Its manual says <code>HUP</code> starts new worker processes with the new configuration and asks the old workers to finish their current clients. On a machine that has nginx, <code>systemctl cat nginx</code> shows whether <code>ExecReload=</code> is that action. The <a href="https://nginx.org/en/docs/control.html" target="_blank" rel="noopener noreferrer">nginx control page</a> is the signal list. A web-server chapter can pick the server up from there.</p>
+
+        <h2 id="a-unit-of-your-own">A unit of your own</h2>
+        <p>The practice unit is a sleep that never finishes and never listens. You can start it, stop it, and delete it without touching a service anyone is using. GNU <code>sleep</code> accepts <code>infinity</code>. If this <code>sleep</code> answers “invalid time interval,” use <code>sleep 1d</code> instead, and still remove the unit before you leave.</p>
+        <figure class="profile">
+          <figcaption><code>/etc/systemd/system/guide-demo.service</code>. A whole unit, because it is yours. Remove the file at the end of this section.</figcaption>
+          <pre><code>[Unit]
+Description=Security guide demo, a sleep that listens on nothing
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target</code></pre>
+        </figure>
+        <p><code>[Unit]</code> is the label and, on a real service, the ordering. <code>[Service]</code> is the process. <code>Type=simple</code> is the default when <code>ExecStart=</code> is set and you do not name a type. systemd treats the unit as started as soon as the process has been created. The <a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.service</code> manual</a> recommends <code>Type=exec</code> for a long-running service, because a missing program is then reported as a failed start. <code>simple</code> can report success before that check. This file stays on <code>simple</code> so you can read it, and because <code>sleep</code> is already on the system. Packaged units often say <code>notify</code> or <code>forking</code>. Ubuntu’s Apache unit is <code>forking</code>. You do not need to write those yet.</p>
+        <p><code>ExecReload=</code> is absent on purpose. <code>[Install]</code> says that enabling the unit should attach it to <code>multi-user.target</code>, which is the ordinary multi-user boot. Enabling creates a symlink. It does not start the sleep.</p>
+        <figure class="cmd">
+          <figcaption>Install the file, then tell systemd to read it. <code>daemon-reload</code> does not start the sleep.</figcaption>
+          <pre><code>sudo tee /etc/systemd/system/guide-demo.service &gt;/dev/null &lt;&lt;'EOF'
+[Unit]
+Description=Security guide demo, a sleep that listens on nothing
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/sleep infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+systemctl cat guide-demo.service</code></pre>
+        </figure>
+        <p><code>cat</code> should print the file you just wrote, with a comment naming the path. If it prints an older copy, the reload of the manager did not see the file you think it saw. Read the path in that comment.</p>
+        <figure class="cmd">
+          <figcaption>Start it. Enabled or not is still “disabled,” because start and enable are separate.</figcaption>
+          <pre><code>sudo systemctl start guide-demo.service
+systemctl status guide-demo.service --no-pager --lines=0
+systemctl is-enabled guide-demo.service</code></pre>
+        </figure>
+        <p><code>is-enabled</code> prints <code>disabled</code>. Status still says <code>active (running)</code>. That pair is the lesson from the table. The Main PID is a <code>sleep</code> process. Nothing is listening on a port.</p>
+        <figure class="cmd">
+          <figcaption>Reload has nothing to run. The sleep keeps running. The job is what fails.</figcaption>
+          <pre><code>sudo systemctl reload guide-demo.service
+systemctl is-active guide-demo.service</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The reload error. The first half is <code>systemctl</code>’s “failed to do this to this unit” line. The second half is the job refusal from systemd 255 when the unit has no reload action.</figcaption>
+          <pre><code>Failed to reload guide-demo.service: Job type reload is not applicable for unit guide-demo.service.</code></pre>
+        </figure>
+        <p><code>is-active</code> still prints <code>active</code>. The refusal did not stop the service. A unit earns a reload by shipping <code>ExecReload=</code>. The manual’s sketch of that line is <code>ExecReload=kill -HUP $MAINPID</code>, and the same manual says a bare signal is usually a poor reload, because systemd cannot tell when the program finished rereading. Apache’s unit points <code>ExecReload</code> at <code>apachectl graceful</code>, which waits for its own result. That is the shape to copy when you really have a program that can reread a file.</p>
+        <figure class="cmd">
+          <figcaption>Restart works without an <code>ExecReload=</code> line. It is stop, then start. The Main PID changes.</figcaption>
+          <pre><code>sudo systemctl restart guide-demo.service
+systemctl status guide-demo.service --no-pager --lines=0</code></pre>
+        </figure>
+        <p>Enable it once, so you can see the symlink, and then take the symlink away before you delete the file. <code>enable</code> prints the link it creates. The link is what boot would follow. The sleep was already running, so enable changes the boot hook and leaves the process alone.</p>
+        <figure class="cmd">
+          <figcaption>The symlink, then the undo. Stop, disable, delete, and reload the manager again.</figcaption>
+          <pre><code>sudo systemctl enable guide-demo.service
+systemctl is-enabled guide-demo.service
+sudo systemctl stop guide-demo.service
+sudo systemctl disable guide-demo.service
+sudo rm /etc/systemd/system/guide-demo.service
+sudo systemctl daemon-reload
+systemctl status guide-demo.service --no-pager --lines=0</code></pre>
+        </figure>
+        <p>After the file is gone and the manager has reread its units, status prints <code>Unit guide-demo.service could not be found.</code> If status still shows the old file, <code>daemon-reload</code> has not been run since the delete. The journal may still have lines from the run you just finished. That history is allowed to remain.</p>
+        <figure class="cmd">
+          <figcaption>The log for the unit, if you want to see the start and the stop. An almost empty log is normal for <code>sleep</code>.</figcaption>
+          <pre><code>journalctl -u guide-demo.service --no-pager -n 20</code></pre>
+        </figure>
+        <p><code>--user</code> is a second systemd, one per login, for units in your home directory. This chapter stays with the system instance, which is what boot and <code>sudo systemctl</code> talk to. A user unit is a later topic.</p>
+
+        <h2 id="if-you-run-one">If you run a web server or a database</h2>
+        <p>The base setup is the scope of the guide so far: the account, the disk, the guest list, the firewall, the packages, and now the service manager those packages are started by. <a href="applications.html">Applications</a> is the chapter for Apache, PHP, and MySQL. If one is already installed, the useful question is still the one this chapter just answered. Can this program reread its configuration, and which settings still need a new process?</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">If the machine runs</th>
+                <th scope="col">Read this before you reload it</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Apache</td>
+                <td>The <a href="https://httpd.apache.org/docs/2.4/stopping.html" target="_blank" rel="noopener noreferrer">stopping and restarting</a> page, and <code>systemctl cat</code> of <code>apache2</code> or <code>httpd</code>. Reload is the graceful one on the units quoted above.</td>
+              </tr>
+              <tr>
+                <td>nginx</td>
+                <td>The <a href="https://nginx.org/en/docs/control.html" target="_blank" rel="noopener noreferrer">controlling nginx</a> page. <code>HUP</code> is the graceful configuration change. Confirm <code>ExecReload=</code> with <code>systemctl cat nginx</code>.</td>
+              </tr>
+              <tr>
+                <td>PostgreSQL</td>
+                <td>The <a href="https://www.postgresql.org/docs/current/config-setting.html" target="_blank" rel="noopener noreferrer">setting parameters</a> chapter. A reload sends <code>SIGHUP</code> and rereads <code>postgresql.conf</code>. Some parameters are applied only when the server process starts, and a reload leaves those values as they were.</td>
+              </tr>
+              <tr>
+                <td>MariaDB or MySQL</td>
+                <td>MariaDB’s <a href="https://mariadb.com/docs/server/server-management/starting-and-stopping-mariadb/systemd" target="_blank" rel="noopener noreferrer">systemd page</a>, and the database manual’s list of which variables a reload can change. The unit name on Debian-family systems is often <code>mariadb</code> or <code>mysql</code>. <code>systemctl cat</code> settles it.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>A reload that the program accepts can still leave one setting unchanged. PostgreSQL says this in its own words: some parameters can only be set at server start, and a change in the file is ignored until the server is restarted. The database manual is the list. <code>systemctl restart</code> is the gap, so you read the list before you choose it. A new port in that configuration is also a firewall question. <a href="using-ufw.html">Using UFW</a> is the chapter that opens a port, and only the port the machine actually serves.</p>
+
+        <h2 id="how-linux-got-here">How Linux got here</h2>
+        <p>Process 1 has had three widely used designs on Linux. The commands in this chapter belong to the third. The older two explain why a machine can still contain <code>/etc/init.d</code> and a <code>service</code> command that forwards to <code>systemctl</code>.</p>
+        <p>System V init ran shell scripts. A script lived in <code>/etc/init.d</code>. A runlevel was a directory of numbered links that named which scripts to start, and in which order. The boot walked that list. The <a href="https://www.debian.org/doc/manuals/debian-handbook/unix-services.en.html#sect.system-boot" target="_blank" rel="noopener noreferrer">Debian handbook’s boot chapter</a> is the longer tour of that layout. systemd still accepts those scripts when a package has not shipped a unit file. Debian 8’s release notes describe systemd as a drop-in that can use the existing scripts. The <code>systemctl</code> manual is the tool you use even then.</p>
+        <p>Upstart replaced that init on some distributions with jobs driven by events. A job was a file under <code>/etc/init</code>. Red Hat Enterprise Linux 6 shipped Upstart in place of the System V <code>init</code> binary. Fedora 14 and earlier used Upstart in a compatibility mode that still ran the old scripts. Ubuntu’s init, before Ubuntu 15.04, was Upstart as well.</p>
+        <p>systemd is the design Lennart Poettering published on 30 April 2010, worked out in detail with Kay Sievers. The essay is <a href="https://0pointer.de/blog/projects/systemd.html" target="_blank" rel="noopener noreferrer">“Rethinking PID 1.”</a> The idea was to make process 1 track sockets, dependencies, and control groups, and to start work in parallel when the dependencies allowed it, instead of walking a numbered list. Fedora 15, in 2011, was the first large distribution to make systemd the default, replacing Upstart. Red Hat Enterprise Linux 7 replaced both System V and Upstart with systemd. Debian 8, named Jessie and released in April 2015, made systemd the default init after shipping it as a preview in Debian 7. Ubuntu 15.04 switched the system init from Upstart to systemd in the same season. The <a href="https://bugs.launchpad.net/ubuntu/+source/ubuntu-meta/+bug/1427654" target="_blank" rel="noopener noreferrer">Ubuntu bug that asked for the switch</a> is explicit that the session init was a separate question, and that the phone images were left out of that change.</p>
+        <p>The Debian decision was argued in public. The technical committee’s ballot is <a href="https://bugs.debian.org/727708" target="_blank" rel="noopener noreferrer">bug 727708</a>. People who wanted a Debian system without systemd as process 1 founded Devuan, which describes itself as a fork of Debian without systemd. Alpine Linux boots with OpenRC. systemd is the init of the distributions this guide covers. It is not the only init still maintained.</p>
+        <p>What you already did in this guide is the part of that design you can see without a lecture. A socket unit can sit and listen, and start the service when a connection arrives. That is <code>ssh.socket</code>. A timer unit can start a service on a clock. That is <code>apt-daily-upgrade.timer</code>. A service unit is the process. A target is a group the boot aims at. <code>WantedBy=multi-user.target</code> on the practice unit is the line that joins your unit to that group when you enable it.</p>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li>Read <code>systemctl status</code> before you restart a service you care about. The Main PID and the last log lines tell you whether you are about to interrupt a live process.</li>
+          <li><code>reload</code> when <code>systemctl cat</code> shows an <code>ExecReload=</code> line and the program’s manual says a reload applies the setting you changed.</li>
+          <li><code>restart</code> when the program cannot reread, or when you changed how the process is started. Expect a gap.</li>
+          <li><code>daemon-reload</code> after you add, edit, or delete a unit file. It does not restart the service.</li>
+          <li>Prefer <code>systemctl edit</code> for a small change to a packaged unit. Write a whole file in <code>/etc/systemd/system</code> when the unit is yours.</li>
+          <li>Practice on a unit you created. SSH, the firewall, AppArmor, and the update timers are the wrong sandbox.</li>
+          <li>Remove <code>guide-demo.service</code> when the section is done. A sleep left enabled is a process at every boot that does nothing for you.</li>
+          <li>A package that starts listening on a new port needs <a href="using-ufw.html">Using UFW</a> again.</li>
+        </ul>
+        <p>You now have the verbs the rest of the guide has been using without stopping to name them. The service manager is process 1. The unit file is the description. Reload, restart, and <code>daemon-reload</code> are three different requests.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Init</dt>
+          <dd>Process 1, started by the kernel. It is the parent of the services. On this guide’s distributions, that program is systemd.</dd>
+          <dt>Unit</dt>
+          <dd>A file that describes one job: a service, a socket, a timer, a target, and several other types. <code>systemctl</code> acts on units.</dd>
+          <dt>Service</dt>
+          <dd>A unit that runs a process. The file ends in <code>.service</code>.</dd>
+          <dt>Socket activation</dt>
+          <dd>A socket unit listens, and the service starts when a connection arrives. <code>ssh.socket</code> is the one from Signing in.</dd>
+          <dt>Timer</dt>
+          <dd>A unit that starts another unit on a clock. <code>apt-daily-upgrade.timer</code> is the one from Software updates.</dd>
+          <dt>daemon-reload</dt>
+          <dd>systemd rereads unit files and rebuilds its dependency tree. Running services stay running.</dd>
+          <dt>Reload</dt>
+          <dd>The running program rereads its own configuration. The unit needs <code>ExecReload=</code>.</dd>
+          <dt>Restart</dt>
+          <dd>Stop the unit, then start it. In systemd this is a new process. In Apache’s own manual, the word restart means a different signal.</dd>
+          <dt>Enable</dt>
+          <dd>Install the <code>[Install]</code> symlinks so boot can start the unit. It does not start the unit by itself.</dd>
+          <dt>Graceful</dt>
+          <dd>Current work is allowed to finish. For Apache’s <code>USR1</code> reload, the parent also stays and keeps accepting new connections.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide so far is the account, the file that stores it, the program’s guest list, the door, the packages, and now the service manager that starts those packages. The next page encrypts a file with a public key. Backups comes after that. <a href="applications.html">Applications</a> is where Apache, PHP, and MySQL are installed. The manuals below are still the next reading when the program on the machine is nginx or PostgreSQL, which that chapter does not cover.</p>
+        <ol>
+          <li><a href="cryptography.html">Cryptography</a>. RSA-2048, an elliptic curve, and ML-KEM-768, and a file encrypted to the one you pick.</li>
+          <li><a href="backups.html">Backups</a>. A copy with rsync, and the plain-text history of NFS, Samba, and FTP.</li>
+          <li><a href="applications.html">Applications</a>. The install for Apache, PHP, and MySQL, and Certbot for the public name.</li>
+          <li>The <a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener noreferrer"><code>systemctl</code> manual</a>, the <a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.service</code> manual</a>, and the <a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.unit.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.unit</code> manual</a> when a line in a unit file needs the long form.</li>
+          <li><a href="signing-in.html">Signing in</a>, the socket section, if a port change and <code>ssh.socket</code> need to be lined up again.</li>
+          <li><a href="software-updates.html">Software updates</a>, the timer drop-ins, if the 02:00 job needs another look.</li>
+          <li>Apache’s <a href="https://httpd.apache.org/docs/2.4/stopping.html" target="_blank" rel="noopener noreferrer">stopping and restarting</a> page when the machine really does serve HTTP.</li>
+          <li>PostgreSQL’s <a href="https://www.postgresql.org/docs/current/config-setting.html" target="_blank" rel="noopener noreferrer">parameter chapter</a> or MariaDB’s <a href="https://mariadb.com/docs/server/server-management/starting-and-stopping-mariadb/systemd" target="_blank" rel="noopener noreferrer">systemd page</a> when the service is a database.</li>
+          <li><a href="https://0pointer.de/blog/projects/systemd.html" target="_blank" rel="noopener noreferrer">“Rethinking PID 1”</a> and Fedora’s <a href="https://fedoraproject.org/wiki/Features/systemd" target="_blank" rel="noopener noreferrer">systemd feature page</a> when you want the 2010 design note and the first distribution that shipped it.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>Checked against the <code>systemctl</code>, <code>systemd.service</code>, and <code>systemd.unit</code> manuals on systemd 255 (255.4-1ubuntu8.19), which is the version on the Linux Mint 22.3 machine used to write this chapter. The reload refusal string is the format in that version’s <code>libsystemd-core</code>: “Job type %s is not applicable for unit %s.” <code>systemctl</code> wraps it as “Failed to reload …”. No practice unit was installed there, and Apache was not installed there. <code>systemctl cat</code> on your machine outranks a quoted unit. Ubuntu’s Apache unit was read from the noble branch. Fedora’s was read from the rawhide branch of the httpd package, which moves ahead of a frozen Fedora release.</p>
+        <ul class="sources">
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/systemctl.1.html" target="_blank" rel="noopener noreferrer"><code>systemctl</code> manual</a>. <code>reload</code> rereads the service configuration, and the manual’s example is Apache’s <code>httpd.conf</code>. <code>daemon-reload</code> rereads unit files. <code>restart</code> stops and then starts. <code>try-reload-or-restart</code> does nothing if the unit is stopped. <code>enable</code> creates <code>[Install]</code> symlinks and does not start the unit. <code>cat</code> shows the file on disk, which can be ahead of the manager until <code>daemon-reload</code>. Status colors and the Loaded line are in the same manual.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.service</code></a>. <code>Type=simple</code> is the default when <code>ExecStart=</code> is set. The manual recommends <code>Type=exec</code> so a missing binary fails the start. <code>ExecReload=</code> is optional.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/systemd.unit.5.html" target="_blank" rel="noopener noreferrer"><code>systemd.unit</code></a>. <code>/etc/systemd/system</code> is the administrator’s directory and is listed ahead of <code>/usr/lib/systemd/system</code>. A drop-in is the smaller override.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/journalctl.1.html" target="_blank" rel="noopener noreferrer"><code>journalctl</code></a>. <code>-u</code> selects one unit’s log.</li>
+          <li><a href="https://git.launchpad.net/ubuntu/+source/apache2/plain/debian/apache2.service?h=applied/ubuntu/noble" target="_blank" rel="noopener noreferrer">Ubuntu 24.04 <code>apache2.service</code></a>. <code>Type=forking</code>, <code>ExecReload=/usr/sbin/apachectl graceful</code>, <code>ExecStop=/usr/sbin/apachectl graceful-stop</code>.</li>
+          <li><a href="https://git.launchpad.net/ubuntu/+source/apache2/plain/debian/apache2ctl?h=applied/ubuntu/noble" target="_blank" rel="noopener noreferrer">Ubuntu 24.04 <code>apache2ctl</code></a>. <code>start</code> calls <code>systemctl start</code> when process 1 is systemd. <code>graceful</code> and <code>restart</code> signal Apache directly.</li>
+          <li><a href="https://httpd.apache.org/docs/2.4/stopping.html" target="_blank" rel="noopener noreferrer">Apache 2.4: stopping and restarting</a>. <code>TERM</code>, <code>USR1</code> (graceful), <code>HUP</code> (restart now), <code>WINCH</code> (graceful stop).</li>
+          <li><a href="https://src.fedoraproject.org/rpms/httpd/raw/rawhide/f/httpd.service" target="_blank" rel="noopener noreferrer">Fedora rawhide <code>httpd.service</code></a>. <code>ExecReload=/usr/sbin/httpd $OPTIONS -k graceful</code> and <code>KillSignal=SIGWINCH</code>.</li>
+          <li><a href="https://nginx.org/en/docs/control.html" target="_blank" rel="noopener noreferrer">Controlling nginx</a>. <code>HUP</code> starts new workers and asks the old ones to finish.</li>
+          <li><a href="https://www.postgresql.org/docs/current/config-setting.html" target="_blank" rel="noopener noreferrer">PostgreSQL: setting parameters</a>. <code>SIGHUP</code> rereads the file. Some parameters apply only at server start.</li>
+          <li><a href="https://mariadb.com/docs/server/server-management/starting-and-stopping-mariadb/systemd" target="_blank" rel="noopener noreferrer">MariaDB: systemd</a>. The distribution’s unit, and where MariaDB documents start, stop, and reload.</li>
+          <li><a href="https://0pointer.de/blog/projects/systemd.html" target="_blank" rel="noopener noreferrer">Poettering, “Rethinking PID 1,” 30 April 2010</a>. The design, in cooperation with Kay Sievers.</li>
+          <li><a href="https://fedoraproject.org/wiki/Features/systemd" target="_blank" rel="noopener noreferrer">Fedora feature: systemd</a>. Fedora 15 replaced Upstart. Fedora 14 and earlier used Upstart in System V compatibility mode. The one-page <a href="https://fedoraproject.org/wiki/F15_one_page_release_notes" target="_blank" rel="noopener noreferrer">Fedora 15 release notes</a> announce the same switch.</li>
+          <li><a href="https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/7/html/7.0_release_notes/chap-red_hat_enterprise_linux-7.0_release_notes-system_and_services" target="_blank" rel="noopener noreferrer">RHEL 7.0 release notes: systemd</a>. systemd replaces System V and Upstart from earlier Red Hat Enterprise Linux. The <a href="https://docs.redhat.com/en/documentation/red_hat_enterprise_linux/6/html/migration_planning_guide/sect-networking-upstart" target="_blank" rel="noopener noreferrer">RHEL 6 migration guide</a> is the Upstart step before that: jobs in <code>/etc/init</code>.</li>
+          <li><a href="https://www.debian.org/releases/jessie/amd64/release-notes.en.txt" target="_blank" rel="noopener noreferrer">Debian 8 release notes</a>. systemd is the new default init, and it can use existing System V scripts. The release page is <a href="https://www.debian.org/releases/jessie/" target="_blank" rel="noopener noreferrer">Debian “jessie”</a>, initially released 26 April 2015. The committee ballot is <a href="https://bugs.debian.org/727708" target="_blank" rel="noopener noreferrer">bug 727708</a>.</li>
+          <li><a href="https://bugs.launchpad.net/ubuntu/+source/ubuntu-meta/+bug/1427654" target="_blank" rel="noopener noreferrer">Ubuntu bug 1427654</a>. The request to switch Ubuntu 15.04’s system init from Upstart to systemd. <a href="https://bugs.launchpad.net/ubuntu/+source/upstart/+bug/1436956" target="_blank" rel="noopener noreferrer">Bug 1436956</a> records an Upstart maintainer saying the 15.04 default had moved to systemd.</li>
+          <li><a href="https://www.devuan.org/" target="_blank" rel="noopener noreferrer">Devuan</a>. A fork of Debian without systemd. Alpine’s handbook says <a href="https://docs.alpinelinux.org/user-handbook/0.1a/Working/openrc.html" target="_blank" rel="noopener noreferrer">OpenRC is the init system used in Alpine</a>.</li>
+          <li><a href="https://www.debian.org/doc/manuals/debian-handbook/unix-services.en.html#sect.system-boot" target="_blank" rel="noopener noreferrer">Debian Administrator’s Handbook: the boot sequence</a>. System V scripts, runlevels, and the later systemd section of the same book.</li>
+          <li><a href="https://doc.opensuse.org/documentation/leap/reference/html/book-reference/cha-systemd.html" target="_blank" rel="noopener noreferrer">openSUSE Leap: the systemd daemon</a>. The service manager on Leap, with the same <code>systemctl</code> verbs.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 06, systemd. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

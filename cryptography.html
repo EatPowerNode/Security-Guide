@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cryptography · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through public-key cryptography: encrypt a file with RSA-2048, an elliptic curve, or ML-KEM-768.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html" aria-current="page">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 07</p>
+      <p class="chapter-kicker">Chapter 07 · Public keys</p>
+      <h1>Cryptography</h1>
+      <p class="deck">The login key from <a href="signing-in.html">Signing in</a> already proves you hold a private file. This chapter uses the same pair of keys for a different job: encrypt a file so that the private key is what opens it. You pick one of three public keys. RSA-2048, an elliptic curve, or a post-quantum key.</p>
+      <ul class="chapter-meta">
+        <li>About 85 minutes to read</li>
+        <li>A terminal</li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-12">December 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#how-long-a-guess-takes">How long a guess takes</a></li>
+          <li><a href="#a-short-history">A short history</a></li>
+          <li><a href="#three-choices">Three choices</a></li>
+          <li><a href="#a-practice-directory">A practice directory</a></li>
+          <li><a href="#rsa-2048">RSA-2048</a></li>
+          <li><a href="#an-elliptic-curve">An elliptic curve</a></li>
+          <li><a href="#a-post-quantum-key">A post-quantum key</a></li>
+          <li><a href="#put-the-keys-away">Put the keys away</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Keep the practice keys out of your real GnuPG directory.</li>
+            <li>Pick one public key: RSA-2048, Curve25519, or ML-KEM-768.</li>
+            <li>Encrypt a one-line file to that key, then decrypt it and compare the bytes.</li>
+            <li>Delete the practice directory, private key included.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. The file is one sentence. The keys are throwaways. Leave your SSH keys, the firewall, AppArmor, and the real GnuPG keyring alone. Those already belong to an account you use.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>A cipher turns a readable file into ciphertext. The old arrangement uses one secret on both sides. That is symmetric cryptography. <a href="https://csrc.nist.gov/pubs/fips/197/final" target="_blank" rel="noopener noreferrer">AES</a>, the Advanced Encryption Standard, is that kind of cipher. The person who encrypts and the person who decrypts hold the same key.</p>
+        <p>A public-key pair splits the job. The public key is the part you can hand to anyone. The private key stays with the owner. <a href="signing-in.html">Signing in</a> already used this split. The server stores <code>id_ed25519.pub</code>. The client keeps <code>id_ed25519</code>. A login proves the client holds the private file. This chapter keeps the private file and asks it to open a message.</p>
+        <figure class="figure">
+          <svg viewBox="0 0 720 300" role="img" aria-labelledby="lock-title lock-desc">
+            <title id="lock-title">Public key and private key</title>
+            <desc id="lock-desc">Two panels. The left panel is labeled Public key and shows an open padlock with the words Anyone can close this. The right panel is labeled Private key and shows a key with the words Only the owner opens this.</desc>
+            <rect x="16" y="16" width="330" height="268" rx="18" fill="none" stroke-width="2" style="stroke: var(--line)"/>
+            <rect x="374" y="16" width="330" height="268" rx="18" fill="none" stroke-width="2" style="stroke: var(--line)"/>
+            <text x="40" y="58" fill="currentColor" font-size="22" font-family="inherit">Public key</text>
+            <text x="398" y="58" fill="currentColor" font-size="22" font-family="inherit">Private key</text>
+            <rect x="132" y="148" width="96" height="74" rx="12" fill="none" stroke="currentColor" stroke-width="3"/>
+            <path d="M154 150 V124 A28 28 0 1 1 210 124" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="500" cy="168" r="28" fill="none" stroke="currentColor" stroke-width="3"/>
+            <circle cx="500" cy="168" r="8" fill="none" stroke="currentColor" stroke-width="3"/>
+            <path d="M528 168 H646 M600 168 V192 M622 168 V188 M646 168 V184" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+            <text x="40" y="250" fill="currentColor" font-size="16" font-family="inherit">Anyone can close this.</text>
+            <text x="398" y="250" fill="currentColor" font-size="16" font-family="inherit">Only the owner opens this.</text>
+          </svg>
+          <figcaption>The public key is the open lock. The private key is the only opener. Signing in used the pair to prove a login. This chapter uses it to encrypt a file.</figcaption>
+        </figure>
+        <p class="pull">The public key wraps a small secret. AES encrypts the file.</p>
+        <p>RSA cannot take an arbitrary file and encrypt it by itself. A 2048-bit RSA key has a small limit on how many bytes one operation can hold, and a document is larger than that. The working arrangement is a hybrid. A program makes a random AES key, encrypts the file with AES, and encrypts that short AES key with the public key. The ciphertext of the file and the wrapped AES key travel together. The private key unwraps the AES key. AES then reads the file.</p>
+        <figure class="figure">
+          <svg viewBox="0 0 720 280" role="img" aria-labelledby="hybrid-title hybrid-desc">
+            <title id="hybrid-title">Hybrid encryption</title>
+            <desc id="hybrid-desc">The file note.txt is encrypted with AES-256 into ciphertext. A separate 32-byte key is wrapped with the public key. Both results sit in the encrypted file. The private key unwraps the small key, and AES reads the file.</desc>
+            <rect x="24" y="36" width="150" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="48" y="74" fill="currentColor" font-size="18" font-family="inherit">note.txt</text>
+            <path d="M186 68 H268" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M260 60 L276 68 L260 76" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="186" y="28" fill="currentColor" font-size="14" font-family="inherit">AES-256</text>
+            <rect x="284" y="36" width="170" height="64" rx="12" fill="none" stroke-width="2" style="stroke: var(--spine)"/>
+            <text x="312" y="74" fill="currentColor" font-size="18" font-family="inherit">ciphertext</text>
+            <rect x="24" y="156" width="150" height="64" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="48" y="194" fill="currentColor" font-size="18" font-family="inherit">32-byte key</text>
+            <path d="M186 188 H268" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M260 180 L276 188 L260 196" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="176" y="148" fill="currentColor" font-size="14" font-family="inherit">public key</text>
+            <rect x="284" y="156" width="190" height="64" rx="12" fill="none" stroke-width="2" style="stroke: var(--spine)"/>
+            <text x="312" y="194" fill="currentColor" font-size="18" font-family="inherit">wrapped key</text>
+            <path d="M500 68 H560 V188 H490" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="520" y="124" fill="currentColor" font-size="15" font-family="inherit">one file</text>
+          </svg>
+          <figcaption>The big object is the file under AES. The small object is the AES key under the public key. The private key never has to decrypt the whole document by itself.</figcaption>
+        </figure>
+        <p>GnuPG does that hybrid for you. You name a recipient key and a file. The AES step is inside the program. The post-quantum section does the two steps in the open, because that is how the OpenSSL commands are written. Same picture either way.</p>
+
+        <h2 id="how-long-a-guess-takes">How long a guess takes</h2>
+        <p>Brute force means trying keys until one of them decrypts the file. The time is the number of possible keys, divided by how many keys a machine can try in one second, divided again by the seconds in a year. In exponents, division is subtraction. The machine in the arithmetic below is one graphics card sold to ordinary buyers: an Nvidia RTX 2070 Super, a consumer card from 2019. <a href="https://eprint.iacr.org/2021/646" target="_blank" rel="noopener noreferrer">Cihangir Tezcan</a> measured AES key search on that card. The paper is in IEEE Access, 2021. Every guess in the measurement runs the key schedule. A search has to do that. A single encryption of a file can set the schedule up once and skip it.</p>
+        <p>Table 6 of the paper is guesses per second on one RTX 2070 Super. The AES-128 cell rounds a more precise count from the prose, 2<sup>32.433</sup> keys a second, which is about 5.8 billion.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Cipher</th>
+                <th scope="col">Guesses a second on one RTX 2070 Super</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>AES-128</td>
+                <td>2<sup>32.43</sup>, about 5.8 billion</td>
+              </tr>
+              <tr>
+                <td>AES-192</td>
+                <td>2<sup>32.01</sup>, about 4.3 billion</td>
+              </tr>
+              <tr>
+                <td>AES-256</td>
+                <td>2<sup>31.66</sup>, about 3.4 billion</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Tezcan takes a year as about 2<sup>24.910</sup> seconds. For AES-128 the arithmetic is 128 minus 32.433 minus 24.910, which equals 70.657. One card takes 2<sup>70.657</sup> years. He states that same power as the number of those cards that would have to run for a whole year to finish the search. 2<sup>70.657</sup> years is about 2×10<sup>21</sup> years. The universe is about 14 billion years old, so one card overshoots that age by a factor of about 10<sup>11</sup>.</p>
+        <p>AES-256 is the cipher on the file under every public key in this chapter. GnuPG’s packet calls it cipher 9. The OpenSSL step calls it AES-256-CBC. Table 6 gives the card 2<sup>31.66</sup> guesses a second for AES-256, about 3.4 billion. The arithmetic is 256 minus 31.66 minus 24.910, which equals 199.43. One card takes 2<sup>199.43</sup> years, about 10<sup>60</sup> years. A million of the same cards divides that time by a million and leaves about 2<sup>179.5</sup> years. A newer card from a shop changes the speed by a factor of that kind. The exponent is the part that stays.</p>
+        <p>These spans are classical searches on one ordinary card. They are why AES-256 is the file cipher here. They leave the quantum dates in <a href="#three-choices">Three choices</a> where they are. A stored RSA ciphertext or a stored curve ciphertext can wait for a cryptanalytically relevant quantum computer. The history below names that wait. The public keys have their own figures. Each section that uses one repeats the AES-256 line, then scores the public key.</p>
+        <ul>
+          <li>RSA-2048 is scored by factoring the modulus. NIST puts that modulus at 112 bits of strength. The 2020 factorization with a public core-year count was an 829-bit number.</li>
+          <li>Curve25519, and the Ed25519 key that only certifies, sit at about 128 bits. The 32-byte secret is that level. A 128-bit search is the AES-128 line above.</li>
+          <li>ML-KEM-768 is scored at 192 bits, NIST category 3, which is an AES-192 key search. The 32-byte shared secret is a separate fact. It is the AES-256 key, and its search is the AES-256 line.</li>
+        </ul>
+
+        <h2 id="a-short-history">A short history</h2>
+        <p>For most of the history of ciphers, both sides needed the same secret before the message. Couriers carried keys. A new correspondent meant a new delivery. In November 1976 Whitfield Diffie and Martin Hellman published <a href="https://doi.org/10.1109/TIT.1976.1055638" target="_blank" rel="noopener noreferrer">“New Directions in Cryptography”</a>. Their paper describes a public key that can travel in the open, a private key that stays put, a way for two people to agree on a shared secret in public, and the idea of a signature made with the private key.</p>
+        <p>In February 1978 Ronald Rivest, Adi Shamir, and Leonard Adleman published <a href="https://doi.org/10.1145/359340.359342" target="_blank" rel="noopener noreferrer">“A Method for Obtaining Digital Signatures and Public-Key Cryptosystems”</a> in Communications of the ACM. The method is RSA. The public part includes a large number that is the product of two secret primes. Encrypting uses that public number. Decrypting uses a private exponent that is easy to compute if you know the two primes, and hard to compute if you only know their product. RSA-2048 means that product is 2048 bits long.</p>
+        <p>The same ideas had already been worked out at GCHQ and kept classified. <a href="https://www.gchq.gov.uk/person/james-ellis" target="_blank" rel="noopener noreferrer">James Ellis</a> conceived of what he called non-secret encryption, which is public-key cryptography. <a href="https://www.gchq.gov.uk/person/malcolm-williamson" target="_blank" rel="noopener noreferrer">GCHQ’s page on Malcolm Williamson</a> credits Clifford Cocks with the construction now called RSA, and Williamson with a way for two people to reach a shared secret while talking only in public. The Ellis page dates the classified discovery to 1973. Ellis died on 25 November 1997, and GCHQ says the public announcement came a month later.</p>
+        <p>Elliptic curves are a later way to build the same two jobs, agreement on a secret and a signature, with shorter keys. <a href="https://cr.yp.to/ecdh.html" target="_blank" rel="noopener noreferrer">Daniel J. Bernstein’s Curve25519</a> is a Diffie-Hellman function: a 32-byte secret, a 32-byte public key, and a 32-byte shared secret between two people. <a href="https://www.rfc-editor.org/info/rfc7748" target="_blank" rel="noopener noreferrer">RFC 7748</a> names that function X25519. The login key in Signing in is Ed25519, the signature form of the same curve family, specified in <a href="https://www.rfc-editor.org/info/rfc8032" target="_blank" rel="noopener noreferrer">RFC 8032</a>. Ed25519 signs. It does not encrypt a file. GnuPG’s name for the encryption form is <code>cv25519</code>.</p>
+        <p>A cryptanalytically relevant quantum computer changes the arithmetic those public keys rely on. NIST IR 8547 says the RSA schemes, the elliptic-curve schemes, and EdDSA are vulnerable to Shor’s algorithm on such a machine. A machine that can do that is a future threat, and a stored ciphertext can wait for it. That wait has a name in the report: harvest now, decrypt later. AES is a different case. NIST does not expect to move off its approved symmetric standards of at least 128 bits as part of this migration. AES-128, AES-192, and AES-256 stay.</p>
+        <p>In August 2024 NIST published <a href="https://csrc.nist.gov/pubs/fips/203/final" target="_blank" rel="noopener noreferrer">FIPS 203</a>, the Module-Lattice-Based Key-Encapsulation Mechanism, ML-KEM. A KEM lets two parties establish a shared secret over a public channel. That secret is then used with a symmetric algorithm. FIPS 203 fixes the shared secret at 256 bits, so it can be an AES-256 key directly. Three parameter sets come in increasing strength: ML-KEM-512, ML-KEM-768, and ML-KEM-1024. NIST’s transition report recommends ML-KEM-768 as the default. The CSRC page for FIPS 203 notes an erratum that a later revision will correct. The parameter sets and the KEM idea are what this chapter uses.</p>
+
+        <h2 id="three-choices">Three choices</h2>
+        <p>Run one of the three. Each one encrypts the same practice file. The first two use GnuPG and were run for this chapter. The third uses OpenSSL 3.5, which is newer than the OpenSSL on the machine where this page was written.</p>
+        <div class="choices">
+          <article>
+            <h3>RSA-2048</h3>
+            <p>The 1978 construction, at the size this chapter sticks to. GnuPG encrypts the file. One command makes the key.</p>
+          </article>
+          <article>
+            <h3>Curve25519</h3>
+            <p>An Ed25519 primary and a <code>cv25519</code> encryption subkey. Same curve family as the SSH login key, used here to encrypt.</p>
+          </article>
+          <article>
+            <h3>ML-KEM-768</h3>
+            <p>The post-quantum key. OpenSSL wraps a 32-byte secret. AES-256 encrypts the file with that secret.</p>
+          </article>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Choice</th>
+                <th scope="col">What you run</th>
+                <th scope="col">On NIST’s clock</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>RSA-2048</td>
+                <td><code>gpg</code>, algorithm <code>rsa2048</code></td>
+                <td>Quantum-vulnerable public-key cryptography. Deprecated after 2030. Disallowed after 2035.</td>
+              </tr>
+              <tr>
+                <td>Curve25519</td>
+                <td><code>gpg</code>, <code>ed25519</code> plus <code>cv25519</code></td>
+                <td>Elliptic-curve key establishment and EdDSA signatures are on that same schedule. A shorter key is not a later year.</td>
+              </tr>
+              <tr>
+                <td>ML-KEM-768</td>
+                <td><code>openssl</code> 3.5, then AES-256</td>
+                <td>NIST’s recommended default parameter set for post-quantum key establishment. Believed to hold against a quantum computer.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><a href="https://csrc.nist.gov/pubs/ir/8547/final" target="_blank" rel="noopener noreferrer">NIST IR 8547</a>, published in October 2026, is the transition report. It deprecates quantum-vulnerable public-key cryptography after 2030 and disallows it under NIST’s standards after 2035. Deprecated means the owner of the data has to look at the risk and decide. Disallowed means it is no longer approved for that purpose. Tables 2 and 4 put RSA, elliptic-curve Diffie-Hellman, ECDSA, and EdDSA on those years when the parameters meet today’s classical minimums. The prose says all of those quantum-vulnerable algorithms, so a larger RSA modulus does not buy a later date in this report. Ed25519, the signature on the login key, sits in the EdDSA row.</p>
+        <p>The years are a federal migration schedule, and the report is written for agencies. The 2035 date is the standing goal for finishing the move. High value assets and high impact federal systems are on an earlier clock: post-quantum key establishment by 31 December 2030, and post-quantum signatures by 31 December 2031. The 2030–2035 window is for lower-risk systems. It does not move those earlier deadlines. A file you need to keep secret for many years is the harvest-now case, even on a machine that is not a federal system. RSA-2048 still encrypts a file today. It is the classic option, and this chapter still shows it. For a backup that has to stay secret past that window, ML-KEM is the option NIST is pointing at.</p>
+        <div class="note careful">
+          <p class="note-label">The login key is not an encryption key</p>
+          <p>Leave <code>~/.ssh/id_ed25519</code> where Signing in put it. Ed25519 signs. Giving it to <code>gpg --encrypt</code> fails, and a failed lookup can send GnuPG out to the network to hunt for a key. The commands below name a fingerprint in a practice directory and tell GnuPG to look only on this machine.</p>
+        </div>
+
+        <h2 id="a-practice-directory">A practice directory</h2>
+        <p>GnuPG’s default directory is <code>~/.gnupg</code>. A key created there joins the keys you already trust. This chapter uses a different directory and deletes it at the end. <code>GNUPGHOME</code> is the variable GnuPG reads.</p>
+        <figure class="cmd">
+          <figcaption>A practice directory, mode 700, and a one-line file. <code>$HOME</code> is your home directory.</figcaption>
+          <pre><code>mkdir -p -m 700 "$HOME/crypto-practice"
+mkdir -p -m 700 "$HOME/crypto-practice/gnupg"
+export GNUPGHOME="$HOME/crypto-practice/gnupg"
+printf '%s\n' 'A note for the practice directory.' &gt; "$HOME/crypto-practice/note.txt"
+gpgconf --list-dirs homedir
+ls -ld "$HOME/crypto-practice" "$HOME/crypto-practice/gnupg"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of a practice home. Your login name replaces <code>ada</code>. If the <code>gpgconf</code> line is <code>/home/ada/.gnupg</code>, stop. The variable is not set, and the next command would write a real keyring.</figcaption>
+          <pre><code>/home/ada/crypto-practice/gnupg
+drwx------ 3 ada ada 4096 Dec  6 14:00 /home/ada/crypto-practice
+drwx------ 2 ada ada 4096 Dec  6 14:00 /home/ada/crypto-practice/gnupg</code></pre>
+        </figure>
+        <p>A new terminal does not inherit <code>GNUPGHOME</code>. Export it again, and run <code>gpgconf --list-dirs homedir</code> again, before any later <code>gpg</code> command. Check the tools once. The first line of <code>gpg --version</code> is enough. <code>Pubkey:</code> should list <code>RSA</code>. For the curve it should also list <code>ECDH</code> and <code>EDDSA</code>.</p>
+        <figure class="cmd">
+          <figcaption>The GnuPG you will actually run.</figcaption>
+          <pre><code>gpg --version</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Version and algorithms from GnuPG 2.4.4 on the writing machine. The Home line should be the practice directory from the export above, with your login name. A Home of <code>~/.gnupg</code> means the variable is unset.</figcaption>
+          <pre><code>gpg (GnuPG) 2.4.4
+libgcrypt 1.10.3
+Home: /home/ada/crypto-practice/gnupg
+Supported algorithms:
+Pubkey: RSA, ELG, DSA, ECDH, ECDSA, EDDSA
+Cipher: IDEA, 3DES, CAST5, BLOWFISH, AES, AES192, AES256, TWOFISH,
+        CAMELLIA128, CAMELLIA192, CAMELLIA256</code></pre>
+        </figure>
+        <p>The <code>Home:</code> line has to be the practice directory. <code>AES256</code> in the cipher list is the symmetric algorithm GnuPG can use under the public key.</p>
+
+        <h2 id="rsa-2048">RSA-2048</h2>
+        <p>Skip this section if you chose the curve or ML-KEM. One key in the practice directory is enough. The command names the algorithm and the job. <code>rsa2048</code> is a 2048-bit RSA key. <code>encrypt</code> makes it able to encrypt. The <a href="https://manpages.ubuntu.com/manpages/noble/man1/gpg.1.html" target="_blank" rel="noopener noreferrer"><code>gpg</code> manual</a> says that when the algorithm or the usage is given, GnuPG creates only the primary key and skips the extra questions. It still asks the agent for a passphrase.</p>
+        <p>The file this key encrypts is AES-256. On one RTX 2070 Super that search is the 2<sup>199.43</sup> years in <a href="#how-long-a-guess-takes">How long a guess takes</a>. The RSA modulus has a second figure. <a href="https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final" target="_blank" rel="noopener noreferrer">NIST SP 800-57 Part 1</a>, Table 2, gives a 2048-bit RSA modulus a security strength of 112 bits. A strength of 112 bits means the work is treated as comparable to 2<sup>112</sup> operations. Priced at Tezcan’s AES-128 rate, the quickest trial in his table, the arithmetic is 112 minus 32.433 minus 24.910, which equals 54.657. A slower trial would only make the span longer. One of those cards takes 2<sup>54.657</sup> years, about 3×10<sup>16</sup> years, about two million times the age of the universe. That span is the 112-bit label placed on the card. A published factorization of a general 2048-bit RSA modulus would be its own measurement, and there is no such publication to cite.</p>
+        <p>The factorization that does have a public stopwatch is smaller. On 28 February 2020, Boudot, Gaudry, Guillevic, Heninger, Thomé, and Zimmermann announced the factorization of RSA-250. That number is 250 decimal digits, 829 bits. The <a href="https://caramba.inria.fr/rsa250.txt" target="_blank" rel="noopener noreferrer">announcement</a> reports roughly 2700 core-years, using Intel Xeon Gold 6130 CPUs at 2.1 GHz as the reference. A core-year is one processor core running for a year. The split they publish is about 2450 core-years and about 250 core-years. That processor is a server chip sold in the ordinary way. One core, on their reference, is about 2700 years of work, and only for an 829-bit modulus. RSA-2048 is 2048 bits. This chapter does not scale 2700 core-years up to 2048 bits with a formula.</p>
+        <figure class="cmd">
+          <figcaption>An RSA-2048 encryption key for Ada. The passphrase prompt is the agent. Use a passphrase from the generator in <a href="signing-in.html">Signing in</a>, and store it in a password manager. An empty passphrase leaves the private key unprotected.</figcaption>
+          <pre><code>gpg --quick-generate-key 'Ada Lovelace &lt;ada@example.invalid&gt;' rsa2048 encrypt</code></pre>
+        </figure>
+        <p>GnuPG writes a revocation certificate into the practice directory. That file is how a published key is later marked retired. This key will be deleted with the directory. Leave the revocation file where GnuPG put it.</p>
+        <figure class="cmd">
+          <figcaption>Read the key you just made. The long hex line is the fingerprint.</figcaption>
+          <pre><code>gpg --list-keys --with-fingerprint</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example from a practice key created while writing this chapter, then deleted. Your fingerprint and your expiry date will differ. On GnuPG 2.4.4 the default expiry was about three years.</figcaption>
+          <pre><code>pub   rsa2048 2026-12-06 [CE] [expires: 2029-12-05]
+      4665 B8F1 9F68 9BB8 B7AC  FAA2 D9C1 CBF4 59BD A1B2
+uid           [ultimate] Ada Lovelace &lt;ada@example.invalid&gt;</code></pre>
+        </figure>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">What you see</th>
+                <th scope="col">What it means</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>pub</code></td>
+                <td>The primary key. This RSA key is the encryption key. There is no subkey line.</td>
+              </tr>
+              <tr>
+                <td><code>rsa2048</code></td>
+                <td>RSA with a 2048-bit modulus.</td>
+              </tr>
+              <tr>
+                <td><code>[CE]</code></td>
+                <td><code>C</code> is certify, the signature that binds a name to a key. <code>E</code> is encrypt. <code>S</code>, when it appears, is sign a message.</td>
+              </tr>
+              <tr>
+                <td><code>[ultimate]</code></td>
+                <td>You have the private key, so GnuPG treats the name as ultimately trusted. That is why a later encrypt to this fingerprint does not go looking for an introducer.</td>
+              </tr>
+              <tr>
+                <td>The hex line</td>
+                <td>The fingerprint. Forty hex digits, printed in groups. You pass this to <code>--recipient</code>. It is not a secret. It also is not a key anyone else can use until you give them the public key.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <figure class="cmd">
+          <figcaption>Encrypt the note to the fingerprint your list printed. The fingerprint in quotes here is the deleted example. Replace it. <code>--auto-key-locate local</code> keeps the search on this machine.</figcaption>
+          <pre><code>gpg --encrypt --auto-key-locate local \
+  --recipient "4665 B8F1 9F68 9BB8 B7AC  FAA2 D9C1 CBF4 59BD A1B2" \
+  --output "$HOME/crypto-practice/note.txt.gpg" \
+  "$HOME/crypto-practice/note.txt"</code></pre>
+        </figure>
+        <p>A successful encrypt prints nothing. The new file is binary. Decrypt asks for the passphrase. That prompt is the practice key, not your Unix password and not the SSH key.</p>
+        <figure class="cmd">
+          <figcaption>Decrypt, then compare. <code>cmp</code> is silent when the bytes match. The echo is how you see that silence on purpose.</figcaption>
+          <pre><code>gpg --decrypt --output "$HOME/crypto-practice/note.out" "$HOME/crypto-practice/note.txt.gpg"
+cmp "$HOME/crypto-practice/note.txt" "$HOME/crypto-practice/note.out" &amp;&amp; echo "same file"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of a successful RSA decrypt. The key id is the last sixteen hex digits of the fingerprint. Yours will differ. Then <code>cmp</code> prints the word from the echo.</figcaption>
+          <pre><code>gpg: encrypted with rsa2048 key, ID D9C1CBF459BDA1B2, created 2026-12-06
+      "Ada Lovelace &lt;ada@example.invalid&gt;"
+same file</code></pre>
+        </figure>
+        <p>If you want to see the hybrid, list the packets. The first packet is the public-key wrap. The second is the file. On this GnuPG the file packet used cipher 9. <a href="https://www.rfc-editor.org/rfc/rfc9580" target="_blank" rel="noopener noreferrer">RFC 9580</a>, the current OpenPGP specification, defines identifier 9 as AES with a 256-bit key. That is the AES-256 search: 2<sup>199.43</sup> years on one RTX 2070 Super.</p>
+        <figure class="cmd">
+          <figcaption>Optional. The two packets inside the encrypted file.</figcaption>
+          <pre><code>gpg --list-packets "$HOME/crypto-practice/note.txt.gpg"</code></pre>
+        </figure>
+        <p>You can stop here and go to <a href="#put-the-keys-away">putting the keys away</a>. The curve and the post-quantum key are the other two choices, for a second pass after the directory has been removed and made again.</p>
+
+        <h2 id="an-elliptic-curve">An elliptic curve</h2>
+        <p>Skip this section if you already made the RSA key and you are done. Curve25519 in GnuPG is two lines. The primary is Ed25519 and its usage here is <code>cert</code>, so it certifies the subkey and the name. The subkey is <code>cv25519</code>, and that is the line that encrypts. A primary created as <code>cv25519 encrypt</code> by itself fails on GnuPG 2.4.4 with “Wrong key usage”. An Ed25519 primary with no encryption subkey fails later, with “Unusable public key”.</p>
+        <p>The secret on this curve is 32 bytes. The security level is about 128 bits, which is the level <a href="https://www.rfc-editor.org/info/rfc7748" target="_blank" rel="noopener noreferrer">RFC 7748</a> sets for Curve25519. Ed25519, the primary that only certifies, is the signature form of the same curve, so it sits at that same level. A 128-bit search at Tezcan’s AES-128 rate is the AES-128 line: 2<sup>70.657</sup> years on one RTX 2070 Super, about 2×10<sup>21</sup> years. Those years count AES encryptions. The curve problem counts curve operations, so the line is the comparison RFC 7748’s level makes, placed on the card. The file under the key is still AES-256, at 2<sup>199.43</sup> years on the same card.</p>
+        <figure class="cmd">
+          <figcaption>The Ed25519 primary. The passphrase is new. It is for this practice key.</figcaption>
+          <pre><code>gpg --quick-generate-key 'Ada Lovelace &lt;ada@example.invalid&gt;' ed25519 cert</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Read the fingerprint, then add the encryption subkey. The fingerprint in the second command is the deleted example from the listing below. Replace it with the line your list printed. The second command asks for the passphrase, because it changes the key.</figcaption>
+          <pre><code>gpg --list-keys --with-fingerprint
+gpg --quick-add-key "7A79 C4AF 7530 039D A512  BC06 8A5A AD1A 720B FFF6" cv25519 encrypt</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The shape after both commands, from a deleted practice key on GnuPG 2.4.4. Your fingerprint will differ. <code>sub</code> is the encryption key.</figcaption>
+          <pre><code>pub   ed25519 2026-12-06 [C] [expires: 2029-12-05]
+      7A79 C4AF 7530 039D A512  BC06 8A5A AD1A 720B FFF6
+uid           [ultimate] Ada Lovelace &lt;ada@example.invalid&gt;
+sub   cv25519 2026-12-06 [E]</code></pre>
+        </figure>
+        <p><code>[C]</code> on the primary is certify. <code>[E]</code> on the subkey is encrypt. You still pass the primary’s fingerprint to <code>--recipient</code>. GnuPG selects the <code>cv25519</code> subkey. The encrypt and decrypt commands are the ones from the RSA section, with your fingerprint in the quotes.</p>
+        <figure class="sample">
+          <figcaption>Example of the decrypt line when the subkey did the work. The key id belongs to the <code>cv25519</code> subkey, so it is not the primary fingerprint.</figcaption>
+          <pre><code>gpg: encrypted with cv25519 key, ID 2DCFDF1959A43D36, created 2026-12-06
+      "Ada Lovelace &lt;ada@example.invalid&gt;"
+same file</code></pre>
+        </figure>
+        <p>On this version the file packet was again cipher 9, AES-256, the 2<sup>199.43</sup> years on one RTX 2070 Super. The public-key packet was the curve, at the ~128-bit level above. Same hybrid, different wrap. The SSH key in <code>~/.ssh</code> is still a separate Ed25519 file, and this section did not read it.</p>
+
+        <h2 id="a-post-quantum-key">A post-quantum key</h2>
+        <p>ML-KEM is a key-encapsulation mechanism. You generate a key pair. The public half is the encapsulation key. The private half is the decapsulation key. Encapsulation produces a fresh 32-byte shared secret and a ciphertext of that secret. Decapsulation, with the private key, produces the same 32 bytes. AES-256 then encrypts the file. FIPS 203 is explicit that the shared secret is 256 bits and can be used directly as a symmetric key.</p>
+        <p>This section uses two ciphers, so it has two clocks. The shared secret is the AES-256 key. On one RTX 2070 Super that search is 2<sup>199.43</sup> years. The public key is ML-KEM-768. <a href="https://csrc.nist.gov/pubs/ir/8547/final" target="_blank" rel="noopener noreferrer">NIST IR 8547</a> Table 5 lists that parameter set at a classical strength of 192 bits, security category 3. Table 1 of the same report defines category 3 as key search on a block cipher with a 192-bit key, and names AES-192 as the example. Tezcan’s table gives the card 2<sup>32.01</sup> AES-192 guesses a second, about 4.3 billion. The arithmetic is 192 minus 32.01 minus 24.910, which equals 135.08. One card takes 2<sup>135.08</sup> years, about 4.6×10<sup>40</sup> years. Category 3 means the lattice problem is treated as at least that hard. The 256-bit length of the shared secret and the 192-bit strength of the public key are different numbers. One is how long the AES key is. The other is NIST’s score for breaking ML-KEM-768.</p>
+        <p>NIST also published signature standards beside it: <a href="https://csrc.nist.gov/pubs/fips/204/final" target="_blank" rel="noopener noreferrer">FIPS 204</a> is ML-DSA, from CRYSTALS-Dilithium, and <a href="https://csrc.nist.gov/pubs/fips/205/final" target="_blank" rel="noopener noreferrer">FIPS 205</a> is SLH-DSA, from SPHINCS+. Those sign. This chapter does not make a signature. The login key already has that job. IR 8547 also says HQC has been selected as another key-establishment algorithm and that its FIPS is still being written, so HQC is not a command here.</p>
+        <figure class="cmd">
+          <figcaption>Does this OpenSSL know ML-KEM? Read the version and the KEM list.</figcaption>
+          <pre><code>openssl version
+openssl list -kem-algorithms</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The machine used to write this chapter. OpenSSL 3.0.13. The KEM list contains RSA and does not contain ML-KEM. Your list is the one that decides.</figcaption>
+          <pre><code>OpenSSL 3.0.13 30 Jan 2024 (Library: OpenSSL 3.0.13 30 Jan 2024)
+  { 1.2.840.113549.1.1.1, 2.5.8.1.1, RSA, rsaEncryption } @ default</code></pre>
+        </figure>
+        <div class="note careful">
+          <p class="note-label">Stop here when ML-KEM-768 is absent</p>
+          <p>Those commands arrived in OpenSSL 3.5. The <a href="https://docs.openssl.org/3.5/man1/openssl-pkeyutl/" target="_blank" rel="noopener noreferrer"><code>openssl-pkeyutl</code> manual for 3.5</a> is the source of the encapsulation commands below. They were not run on OpenSSL 3.0.13. Do not install a second OpenSSL to finish the exercise. Pick RSA-2048 or the curve, both of which GnuPG 2.4.4 already ran.</p>
+        </div>
+        <p>When the KEM list includes <code>ML-KEM-768</code>, the next three commands are the manual’s example, with the files kept in the practice directory. The private key is <code>mlkem768.pem</code>. The manual’s example does not put a passphrase on it. Mode 700 on the directory is what keeps it local, and the cleanup deletes it.</p>
+        <figure class="cmd">
+          <figcaption>From the OpenSSL 3.5 manual. Generate an ML-KEM-768 key, write the public half, encapsulate a shared secret to that public half, and decapsulate it with the private half.</figcaption>
+          <pre><code>openssl genpkey -algorithm ML-KEM-768 -out "$HOME/crypto-practice/mlkem768.pem"
+openssl pkey -in "$HOME/crypto-practice/mlkem768.pem" -pubout -out "$HOME/crypto-practice/mlkem768_pub.pem"
+openssl pkeyutl -encap -inkey "$HOME/crypto-practice/mlkem768_pub.pem" -pubin \
+  -out "$HOME/crypto-practice/ciphertext" \
+  -secret "$HOME/crypto-practice/shared_secret.bin"
+openssl pkeyutl -decap -inkey "$HOME/crypto-practice/mlkem768.pem" \
+  -in "$HOME/crypto-practice/ciphertext" \
+  -secret "$HOME/crypto-practice/decapsulated_secret.bin"
+cmp "$HOME/crypto-practice/shared_secret.bin" "$HOME/crypto-practice/decapsulated_secret.bin" &amp;&amp; echo "same secret"
+wc -c &lt; "$HOME/crypto-practice/shared_secret.bin"</code></pre>
+        </figure>
+        <p><code>wc</code> should print <code>32</code>. That is the 256-bit shared secret from FIPS 203. If it prints another number, stop. The AES command below assumes 32 bytes, which is an AES-256 key. The <code>cmp</code> of the two secret files was not run here. The manual’s decapsulation is written to reproduce the encapsulated secret.</p>
+        <p>Turn the 32 bytes into hex and give them to <code>openssl enc</code> as a key, not as a password. The <a href="https://manpages.ubuntu.com/manpages/noble/man1/openssl-enc.1ssl.html" target="_blank" rel="noopener noreferrer"><code>openssl-enc</code> manual</a> says <code>-K</code> is the key in hex digits, and <code>-iv</code> is the initialization vector in hex. A password option runs a slow hash and derives a different key. <code>-pass file:shared_secret.bin</code> would do that, and the file would not open with the raw secret. The IV is not secret in the way the key is, and decryption needs the same IV. Save it beside the ciphertext.</p>
+        <figure class="cmd">
+          <figcaption>Encrypt the note with AES-256-CBC under the shared secret, then decrypt it. This AES round trip was run on OpenSSL 3.0.13 with a random 32-byte file standing in for the ML-KEM secret. The encapsulation step above was not.</figcaption>
+          <pre><code>openssl rand -hex 16 | tr -d '\n' &gt; "$HOME/crypto-practice/note.iv"
+KEY=$(od -An -tx1 -v "$HOME/crypto-practice/shared_secret.bin" | tr -d ' \n')
+IV=$(tr -d '\n' &lt; "$HOME/crypto-practice/note.iv")
+openssl enc -aes-256-cbc \
+  -in "$HOME/crypto-practice/note.txt" \
+  -out "$HOME/crypto-practice/note.enc" \
+  -K "$KEY" -iv "$IV"
+openssl enc -d -aes-256-cbc \
+  -in "$HOME/crypto-practice/note.enc" \
+  -out "$HOME/crypto-practice/note.out" \
+  -K "$KEY" -iv "$IV"
+cmp "$HOME/crypto-practice/note.txt" "$HOME/crypto-practice/note.out" &amp;&amp; echo "same file"</code></pre>
+        </figure>
+        <p>In this practice you hold both halves, so you can check your own work. A real hand-off sends the public key’s ciphertext, the IV, and <code>note.enc</code>. The private PEM stays where the owner can read it. OpenSSL 3.5 also has ML-KEM in TLS, including a hybrid group named <code>X25519MLKEM768</code>. That is a setting for a service. It is not required to encrypt this file.</p>
+
+        <h2 id="put-the-keys-away">Put the keys away</h2>
+        <p>The practice directory holds a private key. Deleting the note and leaving the key is the wrong way around. Stop the agent that belongs to the practice directory first, while <code>GNUPGHOME</code> still points there. Unset the variable before you remove the files, so a later <code>gpg</code> is back on <code>~/.gnupg</code>. Then remove the directory.</p>
+        <figure class="cmd">
+          <figcaption>Stop the practice agent, leave the practice home, and delete it. The last <code>gpgconf</code> line should be your real GnuPG directory, usually <code>~/.gnupg</code>.</figcaption>
+          <pre><code>gpgconf --kill all
+unset GNUPGHOME
+rm -rf "$HOME/crypto-practice"
+gpgconf --list-dirs homedir</code></pre>
+        </figure>
+        <div class="note stop">
+          <p class="note-label">Unset before you kill anything else</p>
+          <p><code>gpgconf --kill</code> uses <code>GNUPGHOME</code>. Run it once, while the variable still names the practice directory. After <code>unset</code>, the same command would talk to your real agent. You do not need a second kill.</p>
+        </div>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li>One practice directory, one key, then delete the directory. A second algorithm means making the directory again. The same user id already in a keyring is refused unless you force it, and two keys with one email make <code>--recipient</code> ambiguous.</li>
+          <li>The passphrase comes from the generator in Signing in. It goes in a password manager. The private key file and that passphrase are the secret. The fingerprint and the public half are the part you can hand over.</li>
+          <li>A file encrypted to a key you then delete does not come back. That is acceptable for the one-line note. A file you still need means the private key and the passphrase have to live somewhere you control.</li>
+          <li>RSA-2048 and Curve25519 both encrypt a file on a current GnuPG. NIST’s report puts both on the 2030 deprecation and the 2035 disallowance for quantum-vulnerable public keys. ML-KEM-768 is the option written for the quantum schedule. AES-256 is the file cipher under all three. The search times are in <a href="#how-long-a-guess-takes">How long a guess takes</a>.</li>
+          <li>The SSH private key, the account password, and this practice passphrase are three different secrets. Rotating one leaves the others where they were.</li>
+        </ul>
+
+        <h2 id="words">Words</h2>
+        <dl class="words">
+          <dt>Brute force</dt>
+          <dd>Trying keys until one decrypts the file. For AES, that search is the whole attack. For a public key, read the security strength and, for RSA, the published factoring time.</dd>
+          <dt>Security strength</dt>
+          <dd>NIST’s comparison, in bits. A strength of <em>s</em> bits means the work of breaking the algorithm is treated as comparable to 2<sup>s</sup> operations. RSA-2048 is 112. Curve25519 is about 128. ML-KEM-768 is 192. AES-256 is 256. The length of the key is a different number.</dd>
+          <dt>Symmetric</dt>
+          <dd>One key encrypts and decrypts. AES is symmetric. Both sides already have the key, or one side wraps it for the other.</dd>
+          <dt>Public key</dt>
+          <dd>The half you can publish. It closes the lock, or it checks a signature.</dd>
+          <dt>Private key</dt>
+          <dd>The half that stays with the owner. It opens the lock, or it makes a signature.</dd>
+          <dt>Hybrid</dt>
+          <dd>AES encrypts the file. The public key encrypts the AES key. The private key recovers the AES key.</dd>
+          <dt>Fingerprint</dt>
+          <dd>A hash of the public key, printed as hex. It names the key. It is not the private key.</dd>
+          <dt>RSA-2048</dt>
+          <dd>The Rivest-Shamir-Adleman construction with a 2048-bit modulus. The modulus is the product of two secret primes.</dd>
+          <dt>Curve25519</dt>
+          <dd>Bernstein’s elliptic-curve Diffie-Hellman function. GnuPG prints the encryption key as <code>cv25519</code>. RFC 7748 calls the function X25519.</dd>
+          <dt>Ed25519</dt>
+          <dd>The signature form of that curve family. The SSH login key is one. The primary key in the curve section is another, and it only certifies.</dd>
+          <dt>KEM</dt>
+          <dd>Key-encapsulation mechanism. A public key helps create a fresh shared secret and a ciphertext. The private key recovers that secret from the ciphertext.</dd>
+          <dt>ML-KEM-768</dt>
+          <dd>The middle parameter set in FIPS 203, and NIST’s recommended default for post-quantum key establishment. The shared secret is 256 bits.</dd>
+          <dt>Post-quantum</dt>
+          <dd>Cryptography aimed at an attacker who has a cryptanalytically relevant quantum computer. ML-KEM is the key-establishment standard. ML-DSA and SLH-DSA are signature standards.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide so far is the account, the file that stores it, the program’s guest list, the door, the packages, the service manager, and now a public key that encrypts a file. The next page copies a directory with rsync, and it names which file protocols send a password in the clear. The page after that installs Apache, PHP, and MySQL, and puts a Let’s Encrypt certificate on the public name. The login key and the passphrase generator are still the place to go when this chapter’s passphrase needs a new one.</p>
+        <ol>
+          <li><a href="backups.html">Backups</a>. rsync over SSH, and the history of NFS, Samba, and FTP.</li>
+          <li><a href="applications.html">Applications</a>. Apache, PHP, and MySQL, with Certbot renewing the certificate for the public site.</li>
+          <li><a href="signing-in.html">Signing in</a>, for the Ed25519 login key and the passphrase generator. That key signs a login. It is a different file from the practice key.</li>
+          <li>The <a href="https://manpages.ubuntu.com/manpages/noble/man1/gpg.1.html" target="_blank" rel="noopener noreferrer"><code>gpg</code> manual</a> when <code>--quick-generate-key</code> or <code>--quick-add-key</code> needs the long form. Algorithms include <code>rsa2048</code>, <code>ed25519</code>, and <code>cv25519</code>.</li>
+          <li><a href="https://csrc.nist.gov/pubs/fips/203/final" target="_blank" rel="noopener noreferrer">FIPS 203</a> and <a href="https://csrc.nist.gov/pubs/ir/8547/final" target="_blank" rel="noopener noreferrer">NIST IR 8547</a> when the parameter set or the 2030 and 2035 dates need the agency’s own wording.</li>
+          <li>The <a href="https://docs.openssl.org/3.5/man1/openssl-pkeyutl/" target="_blank" rel="noopener noreferrer">OpenSSL 3.5 <code>pkeyutl</code> manual</a> when the KEM list shows ML-KEM and you want the encapsulation commands in their original form.</li>
+          <li><a href="systemd.html">systemd</a>, if a service you encrypted a config for still has to be reloaded the careful way.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>The RSA-2048 encrypt and decrypt, and the Ed25519-plus-<code>cv25519</code> encrypt and decrypt, were run with GnuPG 2.4.4 on Linux Mint 22.3. Each run used a temporary <code>GNUPGHOME</code> under <code>/tmp</code>, a passphrase that is not printed here, and <code>--auto-key-locate local</code>. The directories were deleted afterward. <code>gpgconf --list-dirs homedir</code> then reported <code>/home/aaron/.gnupg</code>, and nothing was written there for this chapter. OpenSSL on that machine is 3.0.13, and <code>openssl list -kem-algorithms</code> printed only RSA. The ML-KEM commands are quoted from the OpenSSL 3.5 manual and were not run. The AES-256-CBC commands were run on 3.0.13 with a random 32-byte key in place of an ML-KEM shared secret, and <code>cmp</code> matched. A <code>cv25519</code> primary with usage <code>encrypt</code> failed with “Wrong key usage” and is not the command above. The year counts were not timed on that machine. They are Tezcan’s AES rates, the RSA-250 announcement, and NIST’s strength labels, divided as the yardstick section shows.</p>
+        <ul class="sources">
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/gpg.1.html" target="_blank" rel="noopener noreferrer"><code>gpg</code> manual</a>. <code>--quick-generate-key</code> creates only the primary when an algorithm or a usage is given. <code>rsa2048</code>, <code>ed25519</code>, and <code>cv25519</code> are named under <code>--quick-add-key</code>. <code>encrypt</code> is a usage. The default expiry is what the manual calls a reasonable interval. On 2.4.4 that interval ran from 2026-12-06 to 2029-12-05.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc9580" target="_blank" rel="noopener noreferrer">RFC 9580, OpenPGP</a>. Cipher identifier 9 is AES with a 256-bit key. That is the cipher number <code>gpg --list-packets</code> printed for the practice file.</li>
+          <li><a href="https://doi.org/10.1109/TIT.1976.1055638" target="_blank" rel="noopener noreferrer">Diffie and Hellman, “New Directions in Cryptography,” IEEE Transactions on Information Theory, November 1976</a>. Public keys, public agreement on a secret, and signatures.</li>
+          <li><a href="https://doi.org/10.1145/359340.359342" target="_blank" rel="noopener noreferrer">Rivest, Shamir, and Adleman, Communications of the ACM, February 1978</a>. The RSA construction. The public modulus is a product of two secret primes.</li>
+          <li><a href="https://www.gchq.gov.uk/person/james-ellis" target="_blank" rel="noopener noreferrer">GCHQ, James Ellis</a>. Non-secret encryption, the 1973 classified discovery, and a public announcement a month after Ellis’s death on 25 November 1997.</li>
+          <li><a href="https://www.gchq.gov.uk/person/malcolm-williamson" target="_blank" rel="noopener noreferrer">GCHQ, Malcolm Williamson</a>. Cocks devised the system now called RSA. Williamson devised a public exchange of a shared secret.</li>
+          <li><a href="https://cr.yp.to/ecdh.html" target="_blank" rel="noopener noreferrer">Bernstein, Curve25519</a>. A 32-byte secret, a 32-byte public key, and a 32-byte shared secret. <a href="https://www.rfc-editor.org/info/rfc7748" target="_blank" rel="noopener noreferrer">RFC 7748</a> specifies X25519 and aims Curve25519 at the ~128-bit security level. <a href="https://www.rfc-editor.org/info/rfc8032" target="_blank" rel="noopener noreferrer">RFC 8032</a> specifies Ed25519.</li>
+          <li><a href="https://csrc.nist.gov/pubs/fips/197/final" target="_blank" rel="noopener noreferrer">FIPS 197, AES</a>. The symmetric cipher under the three public keys.</li>
+          <li><a href="https://csrc.nist.gov/pubs/fips/203/final" target="_blank" rel="noopener noreferrer">FIPS 203, ML-KEM</a>, 13 August 2024. A KEM establishes a shared secret, then a symmetric algorithm encrypts. Parameter sets ML-KEM-512, ML-KEM-768, and ML-KEM-1024. The shared secret is 256 bits. DOI <a href="https://doi.org/10.6028/NIST.FIPS.203" target="_blank" rel="noopener noreferrer">10.6028/NIST.FIPS.203</a>. The CSRC page’s planning note of 17 November 2025 says an erratum will be corrected in a later revision.</li>
+          <li><a href="https://csrc.nist.gov/pubs/fips/204/final" target="_blank" rel="noopener noreferrer">FIPS 204, ML-DSA</a> and <a href="https://csrc.nist.gov/pubs/fips/205/final" target="_blank" rel="noopener noreferrer">FIPS 205, SLH-DSA</a>. The post-quantum signature standards. This chapter does not exercise them.</li>
+          <li><a href="https://csrc.nist.gov/pubs/ir/8547/final" target="_blank" rel="noopener noreferrer">NIST IR 8547, Transition to Post-Quantum Cryptography Standards</a>, October 2026. DOI <a href="https://doi.org/10.6028/NIST.IR.8547" target="_blank" rel="noopener noreferrer">10.6028/NIST.IR.8547</a>. Deprecate quantum-vulnerable public-key cryptography after 2030 and disallow it after 2035. Tables 2 and 4 cover RSA, elliptic-curve key establishment, ECDSA, and EdDSA. Table 1 defines category 3 as key search on a 192-bit block cipher, with AES-192 as the example. Table 5 lists ML-KEM-768 at 192 bits of classical strength, category 3. ML-KEM-768 is the recommended default parameter set. AES-128, AES-192, and AES-256 remain. High value federal systems move key establishment by 31 December 2030 and signatures by 31 December 2031. HQC is selected, and its FIPS is still being written.</li>
+          <li><a href="https://eprint.iacr.org/2021/646" target="_blank" rel="noopener noreferrer">Tezcan, “Optimization of Advanced Encryption Standard on Graphics Processing Units,”</a> IEEE Access, 2021. DOI <a href="https://doi.org/10.1109/ACCESS.2021.3077551" target="_blank" rel="noopener noreferrer">10.1109/ACCESS.2021.3077551</a>. Table 6, one RTX 2070 Super: 2<sup>32.43</sup>, 2<sup>32.01</sup>, and 2<sup>31.66</sup> keys a second for AES-128, AES-192, and AES-256. The prose uses 2<sup>32.433</sup> AES-128 keys a second and about 2<sup>24.910</sup> seconds in a year, and finds that 2<sup>70.657</sup> of those cards would exhaust an AES-128 key in one year. The other year counts on this page use that division.</li>
+          <li><a href="https://csrc.nist.gov/pubs/sp/800/57/pt1/r5/final" target="_blank" rel="noopener noreferrer">NIST SP 800-57 Part 1 Revision 5</a>. Table 2 gives a 2048-bit RSA modulus 112 bits of security strength. DOI <a href="https://doi.org/10.6028/NIST.SP.800-57pt1r5" target="_blank" rel="noopener noreferrer">10.6028/NIST.SP.800-57pt1r5</a>.</li>
+          <li><a href="https://caramba.inria.fr/rsa250.txt" target="_blank" rel="noopener noreferrer">Boudot, Gaudry, Guillevic, Heninger, Thomé, and Zimmermann, announcement of the factorization of RSA-250</a>, 28 February 2020. An 829-bit modulus, 250 decimal digits. Roughly 2700 core-years on Intel Xeon Gold 6130 CPUs at 2.1 GHz, reported as about 2450 core-years and about 250 core-years.</li>
+          <li><a href="https://docs.openssl.org/3.5/man1/openssl-pkeyutl/" target="_blank" rel="noopener noreferrer">OpenSSL 3.5, <code>openssl-pkeyutl</code></a>. The ML-KEM-768 generate, encapsulate, and decapsulate commands. Encapsulation is also how the manual describes X25519. ML-KEM support was added in OpenSSL 3.5. <a href="https://docs.openssl.org/3.5/man3/SSL_CONF_cmd/" target="_blank" rel="noopener noreferrer"><code>SSL_CONF_cmd</code></a> names the TLS groups <code>MLKEM768</code> and <code>X25519MLKEM768</code>.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/openssl-enc.1ssl.html" target="_blank" rel="noopener noreferrer"><code>openssl-enc</code></a>. <code>-K</code> is a hex key. <code>-iv</code> is a hex initialization vector. A password option derives a key and is a different operation.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 07, cryptography. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

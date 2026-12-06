@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The filesystem · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s look at ext4 and btrfs: find the filesystem you booted, and see the user, group, and mode bits stored on each file.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html" aria-current="page">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 02</p>
+      <p class="chapter-kicker">Chapter 02 · ext4 and btrfs</p>
+      <h1>The filesystem</h1>
+      <p class="deck">The user id, the group id, and the mode bits from the previous chapter are stored on the file itself. This chapter shows you where, on the filesystem Ubuntu actually installs.</p>
+      <ul class="chapter-meta">
+        <li>About 35 minutes to read</li>
+        <li>A terminal</li>
+        <li>Read-only</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#name-the-filesystem">Name the filesystem</a></li>
+          <li><a href="#ext4">ext4</a></li>
+          <li><a href="#what-the-inode-stores">What the inode stores</a></li>
+          <li><a href="#btrfs">btrfs</a></li>
+          <li><a href="#leave-the-disk">Leave the disk as it is</a></li>
+          <li><a href="#what-apparmor-adds">What AppArmor adds</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Name the filesystem mounted at <code>/</code>.</li>
+            <li>Read the owner, the group, and the mode bits <code>stat</code> reports for your home directory.</li>
+            <li>Connect those three fields to the user id and group id from <a href="signing-in.html">Signing in</a>.</li>
+            <li>Know what ext4 is doing on an Ubuntu install, and what btrfs adds on the distributions that default to it.</li>
+          </ol>
+        </div>
+        <p>Every command on this page reads. None of them format a disk, convert a filesystem, or check one in a way that writes repairs. The task is to recognize the filesystem you already booted.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>An account is a number. A file on disk has to remember which number owns it, which number is its group, and which operations those numbers may perform. The filesystem is the on-disk structure that remembers. The program that shows you a name, such as <code>ada</code>, looks the number up in the account list from the previous chapter. The disk kept the number.</p>
+        <p class="pull">The directory remembers the name. The inode remembers who may use the file.</p>
+        <p>ext4 and btrfs give different answers to crash recovery, checksums, and snapshots. They give the same answer to the permission check. The user id, the group id, and the mode bits mean the same thing on both.</p>
+
+        <h2 id="name-the-filesystem">Name the filesystem</h2>
+        <figure class="cmd">
+          <figcaption>The filesystem mounted on the root directory. <code>FSTYPE</code> is the column that matters.</figcaption>
+          <pre><code>findmnt -T / -o SOURCE,FSTYPE,OPTIONS</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>An Ubuntu install that used the guided erase-disk path. The device name will differ.</figcaption>
+          <pre><code>SOURCE    FSTYPE OPTIONS
+/dev/vda2 ext4   rw,relatime</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The same fact from two other tools, plus the other mounted filesystems.</figcaption>
+          <pre><code>df -T /
+lsblk -f</code></pre>
+        </figure>
+        <p><code>df -T /</code> prints the type of the filesystem that holds <code>/</code>. <code>lsblk -f</code> prints every block device and the type it carries. An EFI system partition is normally FAT. A swap file, when the install used one, does not appear as its own filesystem. Trust <code>findmnt</code> for the machine in front of you when a table on the web disagrees with it.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Where</th>
+                <th scope="col">What a guided install usually writes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Ubuntu and Linux Mint</td>
+                <td>ext4 for the root filesystem. An erase-disk install of Ubuntu 24.04 was recorded as a FAT EFI partition and an ext4 root. Ubuntu 26.04 still documents ordinary partitioning as the guided path and lists ZFS under advanced features. btrfs is a manual-partitioning choice on Ubuntu.</td>
+              </tr>
+              <tr>
+                <td>Debian</td>
+                <td>ext4 is the installer’s default filesystem for the root partition.</td>
+              </tr>
+              <tr>
+                <td>Fedora Workstation</td>
+                <td>btrfs since Fedora 33, with subvolumes for the system and for home. Fedora Server stayed on its other default.</td>
+              </tr>
+              <tr>
+                <td>openSUSE</td>
+                <td>btrfs for the root filesystem, with snapshots as part of the layout.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Ubuntu 26.04’s desktop installer still presents Erase disk as the ordinary path. Its advanced disk page names LVM and ZFS, and it does not name btrfs. The 24.04 erase-disk install was observed to format that ordinary root as ext4, with a FAT EFI partition beside it. The default this chapter leads with has not moved to btrfs. btrfs is here because Fedora Workstation and openSUSE install it by default, and because an Ubuntu install can be given btrfs when someone partitions by hand.</p>
+
+        <h2 id="ext4">ext4</h2>
+        <p>ext4 is the filesystem the Ubuntu installer is most likely to have put under <code>/</code>. It is a journaling filesystem. The journal is a log of metadata updates. After a crash, the filesystem replays the committed part of that log so a directory update is finished or absent, rather than half-written. The kernel’s <a href="https://docs.kernel.org/filesystems/ext4/journal.html" target="_blank" rel="noopener noreferrer">ext4 journal page</a> describes the default mode, <code>data=ordered</code>: metadata goes through the journal, and the file’s data blocks are written out before the metadata that points at them. The file’s contents can still be a short write after a crash. The structure that names the file is what the journal protects.</p>
+        <p>ext4 checksums its metadata. A torn write in the structural parts of the filesystem can be detected. The bytes inside an ordinary file are not covered by that checksum. That difference is the useful one when you compare it with btrfs below.</p>
+        <p>The on-disk design is in the kernel’s <a href="https://docs.kernel.org/filesystems/ext4/index.html" target="_blank" rel="noopener noreferrer">ext4 documentation</a> and in the <a href="https://man7.org/linux/man-pages/man5/ext4.5.html" target="_blank" rel="noopener noreferrer"><code>ext4</code> manual</a>. The short version used on this page is the inode and the directory entry.</p>
+
+        <h2 id="what-the-inode-stores">What the inode stores</h2>
+        <p>An inode is the record for one file. It stores the mode, the user id, the group id, the size, the timestamps, the link count, and the map of where the file’s bytes live. On ext4 that map is normally a set of extents, which are runs of consecutive blocks. The inode does not store the file’s name. The <a href="https://man7.org/linux/man-pages/man7/inode.7.html" target="_blank" rel="noopener noreferrer"><code>inode</code> manual</a> lists the same fields the kernel keeps for a file.</p>
+        <p>A directory is a file whose contents are a list of names and inode numbers. <code>ls</code> reads the directory to find the name, then reads the inode to find the owner and the mode. Two names can point at one inode. That is a hard link, and it is why the link count exists.</p>
+        <figure class="cmd">
+          <figcaption>The inode fields for your home directory, looked up by name.</figcaption>
+          <pre><code>stat "$HOME"
+ls -ld "$HOME"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Shortened example. <code>Uid</code>, <code>Gid</code>, and <code>Access</code> are the three fields this chapter is about.</figcaption>
+          <pre><code>  File: /home/ada
+  Size: 4096      	Blocks: 8          IO Block: 4096   directory
+Device: 252,2	Inode: 262144      Links: 20
+Access: (0755/drwxr-xr-x)  Uid: ( 1000/   ada)   Gid: ( 1000/   ada)
+
+drwxr-xr-x 20 ada ada 4096 Nov 22 09:10 /home/ada</code></pre>
+        </figure>
+        <p><code>Uid: ( 1000/ ada)</code> is the user id from <code>id</code> in the previous chapter, written on the file, with the name filled in from the account list. <code>Gid</code> is the group id the same way. <code>drwxr-xr-x</code> is the mode. The first character says this inode is a directory. Then three sets of three: the owner may read, write, and search, the group may read and search, and everyone else may read and search. Search, on a directory, is the <code>x</code> bit, and it is what allows a person to traverse the directory to reach a name inside it.</p>
+        <p>The same inode can also carry an access control list, a finer list of users and permissions beyond the three sets. That list is a later chapter. The three sets are the check this page is teaching you to see.</p>
+        <figure class="cmd">
+          <figcaption>Put the account and the inode side by side.</figcaption>
+          <pre><code>id
+stat -c '%n uid=%u gid=%g mode=%a' "$HOME"</code></pre>
+        </figure>
+        <p><code>stat -c</code> prints only the fields you name. <code>%u</code> and <code>%g</code> are the numbers as stored. <code>%a</code> is the mode in octal, such as <code>755</code>. The names are a courtesy of the lookup. Change the account’s name and the inode still holds the number.</p>
+
+        <h2 id="btrfs">btrfs</h2>
+        <p>btrfs is a copy-on-write filesystem. A change writes new blocks and then updates the pointer. The older blocks remain until nothing references them. A crash during the write leaves the previous pointer in place. The <a href="https://btrfs.readthedocs.io/en/latest/Introduction.html" target="_blank" rel="noopener noreferrer">btrfs introduction</a> describes that design, the checksums, subvolumes, and snapshots.</p>
+        <p>btrfs checksums metadata and the data of ordinary files. A block that does not match its checksum is reported when the file is read. That is the check ext4 does not do for ordinary file data. A checksum detects the damage. It does not, by itself, rebuild a block you have only one copy of.</p>
+        <p>A subvolume is a named interior of one btrfs filesystem. It can be mounted at its own path. A snapshot is a subvolume that starts as a copy of another, and copy-on-write is why that copy is cheap until either side changes. Fedora Workstation, since Fedora 33, mounts subvolumes such as <code>root</code> and <code>home</code> from one btrfs filesystem. The change proposal is <a href="https://fedoraproject.org/wiki/Changes/BtrfsByDefault" target="_blank" rel="noopener noreferrer">Btrfs by default</a>. openSUSE uses btrfs for root and documents the layout in <a href="https://en.opensuse.org/SDB:BTRFS" target="_blank" rel="noopener noreferrer">SDB: BTRFS</a>.</p>
+        <figure class="sample">
+          <figcaption>What <code>findmnt</code> often shows on a Fedora Workstation install. The subvolume name varies.</figcaption>
+          <pre><code>SOURCE    FSTYPE OPTIONS
+/dev/vda3 btrfs  rw,relatime,subvol=/root</code></pre>
+        </figure>
+        <p>If your own <code>FSTYPE</code> is <code>btrfs</code>, this lists the subvolumes. It reads. If the command is missing and you want the list, the package is <code>btrfs-progs</code>.</p>
+        <figure class="cmd">
+          <figcaption>Only when <code>findmnt</code> said <code>btrfs</code>.</figcaption>
+          <pre><code>sudo btrfs subvolume list /</code></pre>
+        </figure>
+        <div class="compare">
+          <article>
+            <h3>ext4</h3>
+            <p>A journal replays metadata after a crash. Metadata is checksummed. File data is not. This is the Ubuntu guided install.</p>
+          </article>
+          <article>
+            <h3>btrfs</h3>
+            <p>Copy-on-write, checksums on file data, subvolumes, and snapshots. This is the Fedora Workstation and openSUSE default.</p>
+          </article>
+        </div>
+        <p>The permission fields you read with <code>stat</code> are the same fields on either filesystem. Moving a machine from one to the other would be a reinstall or a careful copy, and it would still be the same user ids when the copy was done.</p>
+
+        <h2 id="leave-the-disk">Leave the disk as it is</h2>
+        <div class="note stop">
+          <p class="note-label">Identification is the whole task</p>
+          <p>Formatting a filesystem replaces the structure on that device and the files go with it. A convert tool and a repair tool that writes are the same kind of decision. This chapter does not use them, on the disk you booted or on any other disk. <code>findmnt</code>, <code>df</code>, <code>lsblk</code>, <code>stat</code>, and a btrfs subvolume list are the commands.</p>
+        </div>
+        <p>If <code>findmnt</code> shows a type this chapter did not discuss, such as XFS or ZFS, the inode lesson still holds. Read <code>stat</code> the same way. The crash and checksum story is that filesystem’s own documentation, and the type column is what tells you which documentation.</p>
+
+        <h2 id="what-apparmor-adds">What AppArmor adds</h2>
+        <p>The mode bits are discretionary access control. They ask who you are, using the user id and the group id stored on the inode, and they allow a program you start to do what you may do. A browser running as you can open the files those bits allow you to open, including the SSH private key from the previous chapter if the mode bits allow you to read it.</p>
+        <p>AppArmor asks what that one program may do, and it asks after the mode bits have already been consulted. Both checks have to pass. The next chapter builds a one-command guest list so you can watch the second check refuse a file the mode bits would have allowed.</p>
+        <p><a href="using-apparmor.html">Using AppArmor</a> is that chapter. It starts by checking whether this computer is running AppArmor or SELinux, and it leaves SELinux in place when that is the system you have. The chapter after that, <a href="using-ufw.html">Using UFW</a>, asks which ports on this machine answer at all.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Filesystem</dt>
+          <dd>The on-disk structure that stores files and the fields that describe them. ext4 and btrfs are two of them.</dd>
+          <dt>Inode</dt>
+          <dd>The record for one file. It holds the mode, the user id, the group id, the timestamps, the size, and the map of the file’s bytes. It does not hold the file’s name.</dd>
+          <dt>Directory entry</dt>
+          <dd>A name paired with an inode number. The directory is the list of those pairs.</dd>
+          <dt>Mode</dt>
+          <dd>The permission bits. Three sets, for the owner, the group, and everyone else, plus the file type.</dd>
+          <dt>Journal</dt>
+          <dd>ext4’s log of metadata updates, replayed after a crash. The default mode is <code>data=ordered</code>.</dd>
+          <dt>Copy-on-write</dt>
+          <dd>btrfs writes a changed block to a new place, then swings the pointer. The previous blocks remain until they are unused.</dd>
+          <dt>Subvolume</dt>
+          <dd>A named interior of one btrfs filesystem. It can be mounted on its own, and a snapshot is a subvolume that began as a copy.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <ol>
+          <li><a href="using-apparmor.html">Using AppArmor</a>. The mode bits ask who you are. A profile asks what the program may do.</li>
+          <li><a href="using-ufw.html">Using UFW</a>, after AppArmor. Which ports answer, and the difference between a drop and a refusal.</li>
+          <li><a href="software-updates.html">Software updates</a>, after the firewall. The packages those programs come from, and a nightly install.</li>
+          <li><a href="systemd.html">systemd</a>, after the updates. How those packages are started, reloaded, and stopped.</li>
+          <li><a href="cryptography.html">Cryptography</a>, after systemd. A public key, and a file encrypted to it.</li>
+          <li>The kernel’s <a href="https://docs.kernel.org/filesystems/ext4/index.html" target="_blank" rel="noopener noreferrer">ext4 documentation</a> and the <a href="https://btrfs.readthedocs.io/en/latest/" target="_blank" rel="noopener noreferrer">btrfs documentation</a> when you want the on-disk detail past this page.</li>
+          <li><a href="signing-in.html#users-groups-sudo">Users, groups, and sudo</a> if the numbers in <code>stat</code> need the account chapter again.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>The permission fields are from the inode manual. The Ubuntu layout is from a recorded 24.04 erase-disk install and from Ubuntu’s 26.04 installer documentation, which still treats ordinary partitioning as the guided path and ZFS as advanced. <code>findmnt</code> on your machine outranks both. No filesystem on the machine used to write this chapter was created, converted, or repaired.</p>
+        <ul class="sources">
+          <li><a href="https://docs.kernel.org/filesystems/ext4/index.html" target="_blank" rel="noopener noreferrer">ext4 in the kernel documentation</a>, including <a href="https://docs.kernel.org/filesystems/ext4/journal.html" target="_blank" rel="noopener noreferrer">the journal</a>. Metadata journaling, <code>data=ordered</code> as the default, extents, and metadata checksums.</li>
+          <li><a href="https://man7.org/linux/man-pages/man5/ext4.5.html" target="_blank" rel="noopener noreferrer"><code>ext4</code> manual</a> and <a href="https://man7.org/linux/man-pages/man7/inode.7.html" target="_blank" rel="noopener noreferrer"><code>inode</code> manual</a>. Mount options, and the fields <code>stat</code> is showing you.</li>
+          <li><a href="https://man7.org/linux/man-pages/man8/findmnt.8.html" target="_blank" rel="noopener noreferrer"><code>findmnt</code></a>, <a href="https://man7.org/linux/man-pages/man1/df.1.html" target="_blank" rel="noopener noreferrer"><code>df</code></a>, <a href="https://man7.org/linux/man-pages/man8/lsblk.8.html" target="_blank" rel="noopener noreferrer"><code>lsblk</code></a>, and <a href="https://man7.org/linux/man-pages/man1/stat.1.html" target="_blank" rel="noopener noreferrer"><code>stat</code></a>.</li>
+          <li><a href="https://askubuntu.com/questions/1523538/ubuntu-24-04-default-partitioning" target="_blank" rel="noopener noreferrer">Ubuntu 24.04 erase-disk layout</a>, as recorded from an install: a FAT EFI partition and an ext4 root. An encrypted install in the same discussion uses LUKS and ext4.</li>
+          <li><a href="https://ubuntu.com/desktop/docs/en/latest/tutorial/install-ubuntu-desktop/" target="_blank" rel="noopener noreferrer">Install Ubuntu Desktop</a>, the 26.04 tutorial. Erase disk is the guided path. <a href="https://ubuntu.com/desktop/docs/en/latest/reference/advanced-disk-setup-features/" target="_blank" rel="noopener noreferrer">Advanced disk setup</a> lists ordinary partitioning, LVM, and ZFS.</li>
+          <li><a href="https://btrfs.readthedocs.io/en/latest/Introduction.html" target="_blank" rel="noopener noreferrer">btrfs introduction</a>. Copy-on-write, checksums, subvolumes, and snapshots.</li>
+          <li><a href="https://fedoraproject.org/wiki/Changes/BtrfsByDefault" target="_blank" rel="noopener noreferrer">Fedora change: btrfs by default</a>. Desktop installs from Fedora 33 onward. The proposal excludes Server, Cloud, IoT, and CoreOS.</li>
+          <li><a href="https://en.opensuse.org/SDB:BTRFS" target="_blank" rel="noopener noreferrer">openSUSE SDB: BTRFS</a>. The root filesystem openSUSE installs, and the snapshot layout.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 02, The filesystem. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

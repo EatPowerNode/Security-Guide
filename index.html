@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s guide to Linux security: SSH keys, passwords, the filesystem, AppArmor, UFW, software updates, systemd, public-key file encryption, backups, and a public site with Apache, PHP, MySQL, and Let’s Encrypt.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html" aria-current="page">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <div class="wrap cover">
+      <p class="eyebrow">For beginners</p>
+      <h1>A security guide for Linux.</h1>
+      <p class="deck">A calm introduction to the controls already on a Linux machine. You sign in, you look at the filesystem those accounts are written on, you give one program a guest list, and then you decide which doors on the network answer. Then you install the fixes the distributor has already published, by hand and on a schedule. Then you start, reload, and stop the programs those packages run, and you write a small unit of your own. Then you encrypt a file with a public key, and you pick RSA-2048, an elliptic curve, or a post-quantum key. Then you copy a directory with rsync, and you learn which file protocols send a password in the clear. Then you install Apache, PHP, and MySQL, and you put a Let’s Encrypt certificate on the public name. Each chapter is a task you can finish in a sitting. The time on a card is for reading it, with room to go slowly, and the manuals are linked from the page.</p>
+    </div>
+
+    <div class="wrap layout-home">
+      <section aria-label="Chapters">
+        <p class="eyebrow">Start here</p>
+        <a class="chapter-card" href="signing-in.html">
+          <span class="num">01</span>
+          <span>
+            <span class="kicker">SSH, passwords, and sudo</span>
+            <strong>Signing in</strong>
+            <span class="blurb">Log in with a key, turn off password login on SSH, and meet the user and group numbers the next chapter stores on disk.</span>
+            <span class="meta">About 60 minutes to read · terminal · sudo</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="the-filesystem.html">
+          <span class="num">02</span>
+          <span>
+            <span class="kicker">ext4 and btrfs</span>
+            <strong>The filesystem</strong>
+            <span class="blurb">Find the filesystem you booted, and see the user, group, and mode bits an inode keeps for every file.</span>
+            <span class="meta">About 35 minutes to read · terminal · read-only</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="using-apparmor.html">
+          <span class="num">03</span>
+          <span>
+            <span class="kicker">Mandatory access control</span>
+            <strong>Using AppArmor</strong>
+            <span class="blurb">Give one command a guest list: a file it may read, and a file it may not. Then watch the kernel enforce it.</span>
+            <span class="meta">About 75 minutes to read · terminal · sudo</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="using-ufw.html">
+          <span class="num">04</span>
+          <span>
+            <span class="kicker">Uncomplicated Firewall</span>
+            <strong>Using UFW</strong>
+            <span class="blurb">Open the ports this machine actually serves. Leave the rest silent, and see why a refusal is different from a drop.</span>
+            <span class="meta">About 80 minutes to read · terminal · sudo</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="software-updates.html">
+          <span class="num">05</span>
+          <span>
+            <span class="kicker">apt, dpkg, and the night job</span>
+            <strong>Software updates</strong>
+            <span class="blurb">See what the distributor published, apply it, and leave a server installing updates at 02:00, with a restart when one is needed.</span>
+            <span class="meta">About 70 minutes to read · terminal · sudo</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="systemd.html">
+          <span class="num">06</span>
+          <span>
+            <span class="kicker">restart, reload, and your own unit</span>
+            <strong>systemd</strong>
+            <span class="blurb">Start, reload, and stop a service. Apache’s graceful reload is one command, and a restart is the one with a gap. Then write a unit that only sleeps.</span>
+            <span class="meta">About 65 minutes to read · terminal · sudo</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="cryptography.html">
+          <span class="num">07</span>
+          <span>
+            <span class="kicker">public keys and a file</span>
+            <strong>Cryptography</strong>
+            <span class="blurb">Encrypt a file to a public key. Pick RSA-2048, an elliptic curve, or ML-KEM-768. The private key is the opener.</span>
+            <span class="meta">About 85 minutes to read · terminal · practice keys</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="backups.html">
+          <span class="num">08</span>
+          <span>
+            <span class="kicker">rsync, NFS, Samba, and FTP</span>
+            <strong>Backups</strong>
+            <span class="blurb">Copy a directory with rsync. Then see why NFS trusted a uid, why Samba turned SMB1 off, and why FTP sends a password in the clear.</span>
+            <span class="meta">About 70 minutes to read · terminal · practice copy</span>
+          </span>
+        </a>
+        <a class="chapter-card" href="applications.html">
+          <span class="num">09</span>
+          <span>
+            <span class="kicker">Apache, PHP, MySQL, and a certificate</span>
+            <strong>Applications</strong>
+            <span class="blurb">Install the web server, the language, and the database. Leave MySQL on this machine. Let Certbot renew the Let’s Encrypt certificate.</span>
+            <span class="meta">About 70 minutes to read · terminal · packages not installed</span>
+          </span>
+        </a>
+      </section>
+
+      <aside>
+        <div class="side-card">
+          <h2>Who it is for</h2>
+          <p>You can open a terminal, use <code>sudo</code>, and edit a text file. Security vocabulary can wait. New words are explained on the page where they first matter.</p>
+        </div>
+        <div class="side-card">
+          <h2>Which computers</h2>
+          <p>The signing-in commands are written for Ubuntu, Debian, and Linux Mint, with the service name to use on Fedora and openSUSE. Ubuntu, Linux Mint, Debian, and openSUSE Leap usually have AppArmor already. Fedora, RHEL, and new openSUSE Tumbleweed installs use SELinux instead. The AppArmor chapter shows you how to tell which one you have. The firewall chapter uses UFW. Fedora and many openSUSE systems use firewalld instead, and that chapter tells you to leave firewalld in place. The updates chapter uses apt on Ubuntu, Debian, and Linux Mint. Fedora and RHEL use dnf, and yum on those systems runs dnf. openSUSE uses zypper. Snap and Flatpak are mentioned only when the machine has them. The systemd chapter is for the distributions that boot with systemd, which is this list. The chapter says so when process 1 is something else. The cryptography chapter uses GnuPG for RSA-2048 and for Curve25519, which these distributions already ship. ML-KEM-768 needs OpenSSL 3.5, and the chapter shows the command that tells you whether you have it. The backups chapter uses rsync, which these distributions ship, and it describes NFS, Samba, and FTP without installing them. The applications chapter’s install commands are apt on Ubuntu, Debian, and Linux Mint. Fedora and RHEL call the web server httpd and install with dnf. Package names for PHP and the database differ by release, and the chapter points at the distributor’s manual for those names.</p>
+        </div>
+      </aside>
+    </div>
+
+    <div class="wrap panel">
+      <h2>How the pages work</h2>
+      <div class="promises">
+        <article class="promise">
+          <span class="index">01</span>
+          <h2>One task</h2>
+          <p>A chapter ends with something you did on a machine you administer: your own computer, or a virtual machine.</p>
+        </article>
+        <article class="promise">
+          <span class="index">02</span>
+          <h2>Commands you can read</h2>
+          <p>Dark blocks are what you type. Tan blocks are an example of what can come back. Your numbers will differ.</p>
+        </article>
+        <article class="promise">
+          <span class="index">03</span>
+          <h2>Sources on the page</h2>
+          <p>When a fact comes from a manual or a distribution guide, the chapter links to it. The upstream document stays the authority.</p>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

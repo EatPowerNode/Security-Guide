@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backups · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s look at rsync, NFS, Samba, and FTP: a copy that survives the disk, and which of these send a password in the clear.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html" aria-current="page">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 08</p>
+      <p class="chapter-kicker">Chapter 08 · A copy that survives</p>
+      <h1>Backups</h1>
+      <p class="deck">A second folder on the same disk is a copy, and it dies with the disk. This chapter uses <code>rsync</code> for the copy, then looks at three old ways to reach files on another machine: NFS, Samba, and FTP. The security history is the point of those three, especially NFS. The certificate in the next chapter is for a public website. It does not wrap these file protocols.</p>
+      <ul class="chapter-meta">
+        <li>About 70 minutes to read</li>
+        <li>A terminal</li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-12">December 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#rsync">rsync</a></li>
+          <li><a href="#the-trailing-slash">The trailing slash</a></li>
+          <li><a href="#a-copy-over-ssh">A copy over SSH</a></li>
+          <li><a href="#nfs">NFS</a></li>
+          <li><a href="#what-nfs-trusted">What NFS trusted</a></li>
+          <li><a href="#a-small-export">A small export</a></li>
+          <li><a href="#samba">Samba</a></li>
+          <li><a href="#ftp">FTP, and anything in the clear</a></li>
+          <li><a href="#where-the-copy-lives">Where the copy lives</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#words">Words</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Copy a practice directory with <code>rsync</code>, and see what a trailing slash changes.</li>
+            <li>Name the transport. SSH for rsync. Kerberos or a tunnel if you must use NFS. SMB2 or newer for Samba.</li>
+            <li>Leave NFS, Samba, and an FTP server uninstalled unless you already have a reason you can say out loud.</li>
+            <li>Recognize a protocol that sends a password, or the file itself, as plain text.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. The practice copy stays in your home directory and uses no <code>sudo</code>. Nothing in the NFS, Samba, or FTP sections was installed on the machine where this page was written. Those sections are the settings to check, and the history, with links to the manuals that go further.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p><code>rsync</code> is a copy program. It can copy on one machine, or to another machine. NFS, Samba, and FTP are ways for one machine to offer its files to another. People use them for backups because a backup has to land somewhere else. They are not backup programs. A backup is the copy that is still there after this disk is gone.</p>
+        <figure class="figure">
+          <svg viewBox="0 0 720 280" role="img" aria-labelledby="copy-title copy-desc">
+            <title id="copy-title">A copy on the same disk and a copy on another machine</title>
+            <desc id="copy-desc">Two panels. The left panel is one disk holding both the original folder and the rsync copy, with the words Same disk, one failure. The right panel is a second machine reached by SSH, with the words The other machine can survive.</desc>
+            <rect x="16" y="16" width="330" height="248" rx="18" fill="none" stroke-width="2" style="stroke: var(--line)"/>
+            <rect x="374" y="16" width="330" height="248" rx="18" fill="none" stroke-width="2" style="stroke: var(--line)"/>
+            <text x="40" y="56" fill="currentColor" font-size="22" font-family="inherit">This disk</text>
+            <rect x="48" y="84" width="120" height="64" rx="10" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="78" y="122" fill="currentColor" font-size="16" font-family="inherit">src/</text>
+            <rect x="190" y="84" width="120" height="64" rx="10" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="214" y="122" fill="currentColor" font-size="16" font-family="inherit">copy</text>
+            <text x="40" y="210" fill="currentColor" font-size="16" font-family="inherit">Same disk, one failure.</text>
+            <text x="398" y="56" fill="currentColor" font-size="22" font-family="inherit">Another machine</text>
+            <path d="M420 120 H520" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M508 112 L524 120 L508 128" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="430" y="108" fill="currentColor" font-size="14" font-family="inherit">SSH</text>
+            <rect x="536" y="88" width="130" height="64" rx="10" fill="none" stroke-width="2" style="stroke: var(--spine)"/>
+            <text x="566" y="126" fill="currentColor" font-size="16" font-family="inherit">backup</text>
+            <text x="398" y="210" fill="currentColor" font-size="16" font-family="inherit">The other machine can survive.</text>
+          </svg>
+          <figcaption>The practice directory later in this chapter sits on one disk, so you can see the slash. The backup you keep is the copy that SSH can reach on a different machine, or on a disk you can unplug.</figcaption>
+        </figure>
+        <p class="pull">Plain text means anyone who can read the packets can read the secret.</p>
+        <p>A protocol is in the clear when the bytes on the network are the password, or the file, with no encryption wrapped around them. FTP was built that way. NFS, in the form that is still the default, believes the user id the client claims, and that claim is not a cryptographic proof. Samba spent years speaking an old dialect that sent weak authentication. The repair in each case is a transport that encrypts, or a decision not to serve the protocol at all.</p>
+        <p><a href="applications.html">Applications</a> puts a Let’s Encrypt certificate on a public website, with Certbot. That certificate is for the name in the browser. It does not encrypt an rsync copy, an NFS mount, or a Samba share. Those use SSH, Kerberos, or SMB encryption. The two chapters meet at one rule: if a password or a private file crosses a network, name the thing that encrypts it.</p>
+
+        <h2 id="rsync">rsync</h2>
+        <p><a href="https://manpages.ubuntu.com/manpages/noble/man1/rsync.1.html" target="_blank" rel="noopener noreferrer"><code>rsync</code></a> is a fast copy tool for one machine or two. The manual’s description says it is famous for its delta-transfer algorithm, which sends only the differences between the source files and the files already at the destination. A second copy of an unchanged tree can be almost quiet. The program has been Andrew Tridgell’s and Wayne Davison’s for a long time. On the machine where this chapter was written, <code>rsync --version</code> printed <code>rsync version 3.2.8 protocol version 31</code>.</p>
+        <p>Archive mode is the flag <code>-a</code>. The manual on that version says archive mode is <code>-rlptgoD</code>, and that it does not include <code>-A</code>, <code>-X</code>, <code>-U</code>, <code>-N</code>, or <code>-H</code>. In the manual’s own examples, archive mode preserves symbolic links, devices, attributes, permissions, and ownerships. The letters it leaves out matter if you rely on them. <code>-A</code> is access control lists. <code>-X</code> is extended attributes. A backup of a tree that uses those needs the extra flags, and the manual is the list. This chapter’s practice uses <code>-a</code> alone, on a tree that has neither.</p>
+        <p><code>--dry-run</code>, also <code>-n</code>, is a trial run with no changes made. Use it when the destination already holds something you care about. <code>--itemize-changes</code> prints a short code for each path that would be created or updated. The manual describes that code as eleven letters in the shape <code>YXcstpoguax</code>. <code>&gt;</code> means the file is being received on the local machine. <code>f</code> means a file, and <code>d</code> means a directory. A <code>+</code> means the path is newly created. An <code>s</code> means the size of a regular file is different and the transfer would update it. A dot means that attribute is unchanged.</p>
+
+        <h2 id="the-trailing-slash">The trailing slash</h2>
+        <p>The manual’s rule is short. A trailing slash on the source means “copy the contents of this directory.” Without the slash, rsync copies the directory by name. Both forms were run for this chapter, under <code>/tmp</code>, and the directories were deleted afterward. The commands below use <code>$HOME/backup-practice</code> so you can see the tree and then remove it. The itemize lines do not include the parent path, so they match.</p>
+        <figure class="cmd">
+          <figcaption>A practice tree in your home directory. No <code>sudo</code>. The file is one sentence.</figcaption>
+          <pre><code>mkdir -p "$HOME/backup-practice/src/notes"
+printf 'The backup practice file.\n' &gt; "$HOME/backup-practice/src/notes/note.txt"
+rsync -a --itemize-changes "$HOME/backup-practice/src/" "$HOME/backup-practice/dest-slash/"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The slash form. <code>c</code> is a local creation, <code>d</code> is a directory, <code>&gt;</code> means the file was received locally, and <code>+</code> means the path is new. The file landed at <code>dest-slash/notes/note.txt</code>.</figcaption>
+          <pre><code>cd+++++++++ notes/
+&gt;f+++++++++ notes/note.txt</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The same source, without the slash. rsync creates a directory named <code>src</code> inside the destination.</figcaption>
+          <pre><code>rsync -a --itemize-changes "$HOME/backup-practice/src" "$HOME/backup-practice/dest-name/"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The file landed at <code>dest-name/src/notes/note.txt</code>. The extra directory is the source’s own name.</figcaption>
+          <pre><code>cd+++++++++ src/
+cd+++++++++ src/notes/
+&gt;f+++++++++ src/notes/note.txt</code></pre>
+        </figure>
+        <p>A second run of the slash form, with nothing changed in the source, printed no lines. rsync had nothing new to send. After a second line was added to the source, a dry run printed one line and left the destination on the original sentence. <code>cmp</code> reported that the destination still ended at the first line.</p>
+        <figure class="cmd">
+          <figcaption>A trial. <code>--dry-run</code> prints the change and does not write it. Run the real copy only after the line names the file you expect.</figcaption>
+          <pre><code>printf 'The backup practice file.\nA second line.\n' &gt; "$HOME/backup-practice/src/notes/note.txt"
+rsync -a --itemize-changes --dry-run "$HOME/backup-practice/src/" "$HOME/backup-practice/dest-slash/"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption><code>&gt;f</code> is a file received locally. <code>s</code> means the size would change. The dots are attributes that would stay. The destination file was still <code>The backup practice file.</code></figcaption>
+          <pre><code>&gt;f.s....... notes/note.txt</code></pre>
+        </figure>
+        <div class="note careful">
+          <p class="note-label">Leave <code>--delete</code> out of the practice</p>
+          <p><code>--delete</code> removes files at the destination that are not in the source. That is useful on a real backup once you have read the manual and pointed it at the right tree. Pointed at the wrong tree, it deletes the copy you meant to keep. This chapter does not use it.</p>
+        </div>
+        <p>When you are done looking, remove the practice tree:</p>
+        <figure class="cmd">
+          <figcaption>Only this directory. It is the one the commands above created.</figcaption>
+          <pre><code>rm -rf "$HOME/backup-practice"</code></pre>
+        </figure>
+
+        <h2 id="a-copy-over-ssh">A copy over SSH</h2>
+        <p>The manual gives two ways to reach another machine. A single colon uses a remote shell. A modern rsync uses <code>ssh</code> for that, unless it was built or configured to use something else, such as the old <code>rsh</code>. The flag <code>-e ssh</code> makes the choice visible. A double colon, or an <code>rsync://</code> URL, talks to an rsync daemon directly over TCP, typically port 873. The manual also warns that on some systems the environment variable <code>RSYNC_PASSWORD</code> is visible to every user, and it recommends <code>--password-file</code> when a daemon module demands a password.</p>
+        <p>This chapter does not start that daemon, and it does not open port 873. The copy to keep uses the SSH you already set up in <a href="signing-in.html">Signing in</a>. The host below is a documentation address from <a href="https://www.rfc-editor.org/rfc/rfc5737" target="_blank" rel="noopener noreferrer">RFC 5737</a>. It is not a machine on your network. Replace it with the backup machine you administer, and replace the path with a directory that exists there.</p>
+        <figure class="cmd">
+          <figcaption>A pattern, not a command that was run. One colon, and <code>-e ssh</code>. The account <code>ada</code> is the same example login as the rest of the guide.</figcaption>
+          <pre><code>rsync -a -e ssh "$HOME/backup-practice/src/" ada@192.0.2.10:/srv/backups/ada/</code></pre>
+        </figure>
+        <p>The trailing slash is the same rule as the local copy. With it, the contents land in <code>/srv/backups/ada/</code>. Without it, they land in <code>/srv/backups/ada/src/</code>. Run a dry run first when that directory already has files. The SSH key is the one from Signing in. rsync has to be installed on both machines. The manual says so.</p>
+        <p>A listener on port 873 is a firewall question, the same shape as any other port in <a href="using-ufw.html">Using UFW</a>. This guide’s port table does not ask you to allow 873. If a daemon is already running, <code>ss</code> shows it, and the allow is from the one address that copies, after you have a reason to keep the daemon. The SSH form needs no new inbound port on the machine you are copying from. The backup machine already allows the SSH port you chose.</p>
+
+        <h2 id="nfs">NFS</h2>
+        <p>NFS is the Network File System. <a href="https://www.rfc-editor.org/info/rfc1094" target="_blank" rel="noopener noreferrer">RFC 1094</a>, published in March 1989 by Sun Microsystems, is the specification of the version Sun and others were already using. The introduction says the protocol provides transparent remote access to shared files across networks. A directory on the server shows up as a directory on the client. Programs read and write it as if it were local.</p>
+        <p>That design assumed a network of machines that trusted one another. A lab in the 1980s could make that assumption about its own wires. A server on today’s network cannot. The client is whoever can send a packet, and the packet can name any user.</p>
+        <p>On Ubuntu, Debian, and Linux Mint the server package is <code>nfs-kernel-server</code>. Ubuntu’s install command is <code>sudo apt install nfs-kernel-server</code>. It was not run here. <code>apt-cache policy</code> showed the package not installed, with candidate <code>1:2.6.4-3ubuntu5.1</code>. Fedora and RHEL use a package named <code>nfs-utils</code>. The configuration file on the Debian family is <code>/etc/exports</code>. The manual that matches this Ubuntu release is <a href="https://manpages.ubuntu.com/manpages/noble/man5/exports.5.html" target="_blank" rel="noopener noreferrer"><code>exports(5)</code></a>.</p>
+
+        <h2 id="what-nfs-trusted">What NFS trusted</h2>
+        <p>The exports manual says nfsd bases its access control on the uid and gid provided in each NFS request. The same numbers have to mean the same person on the client and on the server. The security flavor <code>sec=sys</code> is the default, and the manual’s parenthesis is the whole history in four words: “no cryptographic security.” The client says which user it is. The server believes the number.</p>
+        <p>Root on the client is the case the manual calls out. It is often a bad idea for that root to be root on the server. The default is root squashing: uid 0 is mapped to the anonymous uid. <code>exportfs</code> chooses uid and gid 65534 unless you override them. <code>root_squash</code> is that default. The manual says it does not apply to other uids or gids that might be equally sensitive, such as user <code>bin</code> or group <code>staff</code>. <code>no_root_squash</code> turns squashing off. The manual says that option is mainly useful for diskless clients.</p>
+        <p>Read that as the impact, and stop there. A machine that can reach the export can present a uid and be treated as that uid. With root squash left on, uid 0 becomes the anonymous user, and every other uid is still taken at face value. With root squash turned off, uid 0 is root on the server’s files. This chapter does not include a recipe for forging that request. The repair is to export to one host, leave root squash on, and prefer a flavor that authenticates.</p>
+        <p>The same manual lists the flavors. <code>krb5</code> is authentication only. <code>krb5i</code> adds integrity, so the request cannot be altered unnoticed. <code>krb5p</code> adds privacy, so the file bytes are encrypted. Order matters: the manual says preferred flavors should be listed first. Setting up Kerberos is a project of its own, and this chapter does not walk through it. The manual also describes RPC-with-TLS, from <a href="https://www.rfc-editor.org/rfc/rfc9289" target="_blank" rel="noopener noreferrer">RFC 9289</a>, and says an administrator can instead put NFS inside a VPN or an SSH tunnel in a way the server does not have to understand. <a href="https://www.rfc-editor.org/rfc/rfc8881" target="_blank" rel="noopener noreferrer">RFC 8881</a> is NFSv4.1, the current specification in that line. NFSv4 uses TCP port 2049. Older NFS also used the port mapper and a scatter of other ports. If you are not sure what is listening, <code>ss</code> is the check from Using UFW.</p>
+        <figure class="figure">
+          <svg viewBox="0 0 720 240" role="img" aria-labelledby="nfs-title nfs-desc">
+            <title id="nfs-title">NFS sec=sys trusts the uid in the request</title>
+            <desc id="nfs-desc">A client sends an NFS request labeled uid 1000. The server, marked sec=sys, answers with the files of uid 1000. A note says the number is a claim, and root squash maps only uid 0.</desc>
+            <rect x="24" y="36" width="180" height="88" rx="12" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="48" y="76" fill="currentColor" font-size="18" font-family="inherit">Client</text>
+            <text x="48" y="104" fill="currentColor" font-size="16" font-family="inherit">uid 1000</text>
+            <path d="M216 80 H360" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M348 72 L364 80 L348 88" fill="none" stroke="currentColor" stroke-width="2"/>
+            <text x="230" y="64" fill="currentColor" font-size="14" font-family="inherit">NFS request</text>
+            <rect x="372" y="36" width="220" height="88" rx="12" fill="none" stroke-width="2" style="stroke: var(--spine)"/>
+            <text x="396" y="76" fill="currentColor" font-size="18" font-family="inherit">Server</text>
+            <text x="396" y="104" fill="currentColor" font-size="16" font-family="inherit">sec=sys</text>
+            <text x="48" y="180" fill="currentColor" font-size="16" font-family="inherit">The uid is a claim. Root squash remaps uid 0, and it leaves every other uid as named.</text>
+          </svg>
+          <figcaption>Under <code>sec=sys</code>, the server’s idea of “who is asking” is the number in the request. <code>krb5p</code> is the flavor in the same manual that adds privacy. A tunnel or a VPN can wrap <code>sec=sys</code> when Kerberos is not the system you have.</figcaption>
+        </figure>
+
+        <h2 id="a-small-export">A small export</h2>
+        <p>Ubuntu’s <a href="https://ubuntu.com/server/docs/how-to/networking/install-nfs/" target="_blank" rel="noopener noreferrer">NFS how-to</a> is the install and the file layout, and it includes an example this chapter will not copy. One of its lines is <code>/scratch *(rw,async,no_subtree_check,no_root_squash)</code>. The star means every client. <code>no_root_squash</code> is the option the manual reserves for diskless clients. <code>async</code> replies before the data is on disk, which is a poor fit for a backup. Read the how-to for the package and the service name. Use the line below when the export is a backup directory.</p>
+        <figure class="sample">
+          <figcaption>A sample line for <code>/etc/exports</code>. It was not written to a file. <code>192.0.2.10</code> is the documentation address from RFC 5737. Replace it with the backup client. <code>root_squash</code> is already the default; writing it keeps the choice visible. Do not export <code>/</code> or <code>/home</code>.</figcaption>
+          <pre><code>/srv/backups  192.0.2.10(rw,sync,root_squash)</code></pre>
+        </figure>
+        <p><code>rw</code> lets that one client write. <code>sync</code> waits until the data is on stable storage before the server says the write finished. A read-only export for a client that only restores is <code>ro</code> in the same position. After a real edit, the how-to applies it with <code>sudo exportfs -a</code>. Run that only when you mean to serve the directory. Then allow TCP port 2049 from that client’s address, in <a href="using-ufw.html">Using UFW</a>, and from nowhere else. A firewall rule that allows 2049 from anywhere has recreated the star.</p>
+        <div class="note stop">
+          <p class="note-label">Do not export the root filesystem</p>
+          <p>An export of <code>/</code> or <code>/home</code> hands the client the account files, the keys, and the configuration. Export one directory you created for the copy, such as <code>/srv/backups</code>. Leave <code>no_root_squash</code> out. If the how-to’s <code>/scratch</code> line is already in the file, that line is the one to remove.</p>
+        </div>
+
+        <h2 id="samba">Samba</h2>
+        <p>Samba is the program that speaks SMB, the file-sharing protocol Windows machines use. On Ubuntu the package is <code>samba</code>. It was not installed here. The candidate version was <code>2:4.19.5+dfsg-4ubuntu9.9</code>. The configuration file is <code>/etc/samba/smb.conf</code>. Ubuntu 24.04’s manual, for the 4.19 package, is <a href="https://manpages.ubuntu.com/manpages/noble/man5/smb.conf.5.html" target="_blank" rel="noopener noreferrer"><code>smb.conf(5)</code></a>. Samba’s <a href="https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html" target="_blank" rel="noopener noreferrer">current manual</a> is the upstream page, and a later Samba can move a default. <code>man smb.conf</code> after you install is the copy on your machine.</p>
+        <p><a href="https://www.samba.org/samba/history/samba-4.11.0.html" target="_blank" rel="noopener noreferrer">Samba 4.11.0</a>, released 17 September 2019, changed the defaults of <code>client min protocol</code> and <code>server min protocol</code> to <code>SMB2_02</code>. Clients that speak only SMB1 can no longer connect, unless someone turns the old dialect back on. The release notes say SMB1 is officially deprecated. They also deprecate <code>lanman auth</code> and <code>encrypt passwords</code>, because both apply only to SMB1 and are insecure. <code>encrypt passwords = yes</code> has been the default since Samba 3.0.0. NTLM, NTLMv2, and Kerberos are unaffected. Ubuntu 24.04’s manual, and Samba’s current manual, both show the default <code>server min protocol = SMB2_02</code>. The example of the other choice is <code>server min protocol = NT1</code>. NT1 is SMB1. A line that sets NT1 is the line to remove.</p>
+        <p>The occasion for that change was already public. On 12 May 2017 Microsoft’s Defender team wrote that they had detected a ransomware worm, which they called WannaCrypt and which most people call WannaCry. It spread by sending a specially crafted packet to an SMBv1 server. Microsoft had fixed that vulnerability in bulletin <a href="https://learn.microsoft.com/en-us/security-updates/securitybulletins/2017/ms17-010" target="_blank" rel="noopener noreferrer">MS17-010</a>, published 14 March 2017. The bulletin says the most severe of the vulnerabilities could allow remote code execution against an SMBv1 server. The lesson for this guide is the one Samba then made the default: leave SMB1 off, and take the updates from <a href="software-updates.html">Software updates</a>. This chapter does not describe the packet.</p>
+        <p>A share of a backup is a short block in <code>smb.conf</code>. <code>path</code> is the directory. <code>read only = no</code> allows the account to write, which a backup destination needs. <code>guest ok = no</code> refuses a connection that presents no password. The manual says <code>guest ok = yes</code> means no password is required, and the privileges are those of the guest account. <code>valid users</code> is the list of accounts that may log in. If that list is empty, the manual says any user can log in. Name the one account.</p>
+        <figure class="sample">
+          <figcaption>A sample share. It was not written to <code>smb.conf</code>. <code>ada</code> is the example account. The path has to exist, and the filesystem chapter is how you set its owner and mode.</figcaption>
+          <pre><code>[backups]
+   path = /srv/backups
+   read only = no
+   guest ok = no
+   valid users = ada</code></pre>
+        </figure>
+        <p>Samba keeps its own password file, separate from the Unix password in <code>/etc/shadow</code>. The <a href="https://wiki.samba.org/index.php/Setting_up_Samba_as_a_Standalone_Server" target="_blank" rel="noopener noreferrer">Samba wiki’s standalone server page</a> is the setup, including <code>smbpasswd</code>. <code>testparm</code> reads the configuration and prints what Samba understood. Run it before a reload. Ubuntu 24.04’s manual spells the encryption parameter <code>server smb encrypt</code>, and <code>smb encrypt</code> as a synonym. The default it prints is <code>default</code>. Samba’s current manual prints the same default. A share of private files is where you read that parameter and set the value the manual calls <code>required</code>, then confirm it with <code>testparm</code> on the installed version.</p>
+        <p>The port is <code>445/tcp</code>. Using UFW already says so, and it says <code>139/tcp</code> is the older NetBIOS form. Allow 445 from the LAN addresses that mount the share. Do not allow it from the public internet. This chapter does not enable the service and does not add the firewall rule.</p>
+
+        <h2 id="ftp">FTP, and anything in the clear</h2>
+        <p>FTP is the File Transfer Protocol. <a href="https://www.rfc-editor.org/rfc/rfc959" target="_blank" rel="noopener noreferrer">RFC 959</a>, October 1985, is the specification. The control connection is how the client sends commands. The <code>USER</code> command and the <code>PASS</code> command carry the account name and the password as Telnet strings. The file’s bytes travel on a separate data connection. Nothing in that arrangement is TLS. <a href="https://www.rfc-editor.org/rfc/rfc4217" target="_blank" rel="noopener noreferrer">RFC 4217</a> is the later specification that adds TLS. People call that combination FTPS.</p>
+        <p>SFTP is a different protocol that happens to contain the same three letters. It is file transfer over SSH, the login from Signing in. Use SFTP, or the rsync-over-SSH command above, when you want an encrypted copy. Use FTPS only when a device speaks FTP and can also speak TLS. Use plain FTP for a file you would put on a poster.</p>
+        <p>Anonymous FTP was the public form: a shared directory of files anyone could fetch, with a published account and no private password worth stealing. An anonymous directory that accepts uploads becomes a place other people store files on your machine. This chapter does not set that up. The package <code>vsftpd</code> was not installed here. Port 21 stays closed.</p>
+        <div class="note stop">
+          <p class="note-label">A backup does not go over plain FTP</p>
+          <p>The password and the file are readable by anyone who can see the packets. A printer, a camera, or an old instrument that only speaks FTP gets a dedicated account with no sudo, on a network you control, or it gets FTPS. It does not get the administrator’s password, and it does not get a copy of a private key.</p>
+        </div>
+        <p>The same plain-text test covers the rest of the chapter.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">If you are using</th>
+                <th scope="col">What crosses the network</th>
+                <th scope="col">The form this chapter keeps</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>rsync with one colon, or <code>-e ssh</code></td>
+                <td>SSH encrypts the session. The key is the one from Signing in.</td>
+                <td>This is the copy to keep.</td>
+              </tr>
+              <tr>
+                <td>rsync with <code>::</code> or port 873</td>
+                <td>A direct TCP connection to a daemon. A daemon password in the environment can be visible to other users.</td>
+                <td>Do not start the daemon for this practice.</td>
+              </tr>
+              <tr>
+                <td>NFS with <code>sec=sys</code></td>
+                <td>The uid in the request is a claim. The manual calls this flavor “no cryptographic security.”</td>
+                <td>One client address, <code>root_squash</code>, and <code>sync</code>. Prefer <code>krb5p</code>, or a tunnel, when the files are private.</td>
+              </tr>
+              <tr>
+                <td>Samba</td>
+                <td>SMB1 and LanMan authentication are the old, weak forms. SMB3 can encrypt.</td>
+                <td>Leave the minimum protocol at SMB2. <code>guest ok = no</code>. Read <code>server smb encrypt</code> before a private share.</td>
+              </tr>
+              <tr>
+                <td>FTP on port 21</td>
+                <td><code>USER</code>, <code>PASS</code>, and the file bytes are in the clear.</td>
+                <td>Public files only, or do not run it. SFTP is the SSH replacement. FTPS is FTP plus TLS.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Let’s Encrypt does not appear in that table. Certbot gets a certificate for a DNS name and installs it into a web server. The next chapter is that job. Pointing Certbot at NFS or Samba is the wrong tool. SSH, <code>krb5p</code>, and SMB encryption are the tools those protocols already have.</p>
+
+        <h2 id="where-the-copy-lives">Where the copy lives</h2>
+        <p>The destination is a directory with an owner and a mode, which is the whole subject of <a href="the-filesystem.html">The filesystem</a>. A backup of a private key is a second copy of the secret. <a href="cryptography.html">Cryptography</a> is where that key was born, and where a practice key was deleted on purpose. If the backup set includes <code>~/.ssh</code> or a GnuPG directory, the destination has to be as carefully held as the original. A world-readable backup has published the key.</p>
+        <p>A database has its own dump tool. <a href="applications.html#mysql">Applications</a> names <code>mysqldump</code> and points back here. The dump file is the thing you rsync. Copying the live data directory of a running database is a different, riskier project, and this chapter does not do it.</p>
+        <p>Three copies, two sites, and a restic or borg repository are real designs, and they are more than this page. Learn the slash, the SSH transport, and the plain-text protocols first. Add a dedicated backup program when the tree is large enough that you want checksums, history, and encryption as one product. The program’s own manual is the setup. The rule from this chapter still applies: the repository is a copy of the secrets, and the destination’s permissions are part of the backup.</p>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li>A copy on the same disk is how you learn the command. A backup is a copy on another disk or another machine.</li>
+          <li>Use the trailing slash when you mean the contents. Look at one destination path before you trust a new command.</li>
+          <li><code>--dry-run</code> before a copy onto a directory that already has files. Leave <code>--delete</code> out until the source and the destination are the ones you named.</li>
+          <li>rsync to another machine goes over SSH. <code>-e ssh</code> makes that obvious. The double-colon daemon stays off.</li>
+          <li>An NFS export names one client, uses <code>sync</code>, and leaves <code>root_squash</code> on. The star and <code>no_root_squash</code> are the pair to refuse.</li>
+          <li>Samba stays on SMB2 or newer. <code>guest ok = no</code>. Port 445 is for the LAN, from Using UFW.</li>
+          <li>Plain FTP does not carry a password you care about, and it does not carry a private backup. SFTP is the SSH file transfer.</li>
+          <li>Archive mode does not include access control lists or extended attributes. Add <code>-A</code> and <code>-X</code> when the tree uses them, and read the manual for the letters.</li>
+          <li>The certificate in Applications is for the public site. It is not the encryption for these file copies.</li>
+        </ul>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>Backup</dt>
+          <dd>A copy that survives the loss of the disk you are using now. A second directory on that same disk is a copy, and it is not yet a backup.</dd>
+          <dt>rsync</dt>
+          <dd>A copy program. Archive mode preserves the usual file attributes. A trailing slash copies the contents of a directory rather than the directory by name.</dd>
+          <dt>Delta transfer</dt>
+          <dd>rsync sends the differences between the source and the destination, rather than the whole file every time.</dd>
+          <dt>Remote shell</dt>
+          <dd>The single-colon form. A modern rsync uses SSH. <code>-e ssh</code> asks for that shell by name.</dd>
+          <dt>rsync daemon</dt>
+          <dd>The double-colon form. It listens on TCP port 873. This chapter does not start it.</dd>
+          <dt>NFS</dt>
+          <dd>Network File System. A directory on one machine is mounted on another. Specified for Sun’s protocol in RFC 1094, and continued in NFSv4.</dd>
+          <dt>sec=sys</dt>
+          <dd>The default NFS security flavor. The exports manual calls it “no cryptographic security.” The server trusts the uid in the request.</dd>
+          <dt>Root squash</dt>
+          <dd>Map uid 0 from the client to the anonymous user, usually 65534. It is the default. It does not remap any other uid.</dd>
+          <dt>SMB</dt>
+          <dd>The file-sharing protocol Samba serves. SMB1 is the old dialect. SMB2 and SMB3 are the ones Samba 4.11 allows by default.</dd>
+          <dt>FTP</dt>
+          <dd>File Transfer Protocol, RFC 959. The password and the file travel without TLS. FTPS adds TLS. SFTP is SSH, and it is a different protocol.</dd>
+          <dt>In the clear</dt>
+          <dd>The bytes on the network are the password or the file, with no encryption. Anyone who can read the packets can read them.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The path through the guide so far is the account, the file that stores it, the program’s guest list, the door, the packages, the service manager, a public key, and now a copy that can live on another machine. The next page is the public site: Apache, PHP, MySQL, and the Let’s Encrypt certificate that belongs to that site.</p>
+        <ol>
+          <li><a href="applications.html">Applications</a>. Install Apache, PHP, and MySQL, leave the database on localhost, and let Certbot renew the certificate.</li>
+          <li><a href="signing-in.html">Signing in</a>, for the SSH key the rsync command uses.</li>
+          <li><a href="using-ufw.html">Using UFW</a>, before any of these services listens for other machines. Ports 445 and 2049 stay limited to the client that needs them. Port 21 stays closed.</li>
+          <li><a href="the-filesystem.html">The filesystem</a>, for the owner and the mode of the directory that receives the copy.</li>
+          <li><a href="cryptography.html">Cryptography</a>, if the tree you copy includes a private key.</li>
+          <li>The <a href="https://manpages.ubuntu.com/manpages/noble/man1/rsync.1.html" target="_blank" rel="noopener noreferrer"><code>rsync</code> manual</a> when a flag on this page needs the long form, especially <code>--delete</code>, <code>-A</code>, and <code>-X</code>.</li>
+        </ol>
+
+        <h2 id="sources">Sources</h2>
+        <p>The local rsync copies were run with rsync 3.2.8 on Linux Mint 22.3. The trees lived under <code>/tmp</code> and were deleted afterward. The itemize lines on this page are those runs. The SSH form, the NFS export, the Samba share, and every install command were not run. <code>nfs-kernel-server</code>, <code>samba</code>, and <code>vsftpd</code> were not installed. <code>apt-cache policy</code> showed candidates <code>1:2.6.4-3ubuntu5.1</code>, <code>2:4.19.5+dfsg-4ubuntu9.9</code>, and <code>3.0.5-0ubuntu3.1</code>, each with <code>Installed: (none)</code>. The exports manual quoted here is Ubuntu 24.04’s noble <code>exports(5)</code>, the page that matches the <code>nfs-kernel-server</code> candidate. The same release’s <code>smb.conf(5)</code> matches the Samba 4.19 candidate. <code>man exports</code> and <code>man smb.conf</code> after you install are the copies on your machine.</p>
+        <ul class="sources">
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man1/rsync.1.html" target="_blank" rel="noopener noreferrer"><code>rsync</code> manual</a>. Local copy, remote shell, or daemon. The delta-transfer algorithm sends the differences. Archive mode in the 3.2.8 manual is <code>-rlptgoD</code> and does not include <code>-A</code> or <code>-X</code>. A trailing slash copies the contents of the directory. <code>--dry-run</code> makes no changes. A modern rsync uses SSH for the remote shell. The daemon form uses TCP port 873. <code>RSYNC_PASSWORD</code> can be visible to other users.</li>
+          <li><a href="https://www.rfc-editor.org/info/rfc1094" target="_blank" rel="noopener noreferrer">RFC 1094</a>, Sun Microsystems, March 1989. The NFS protocol specification of that date. Transparent remote access to shared files.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc8881" target="_blank" rel="noopener noreferrer">RFC 8881</a>, NFSv4.1. The later specification. NFSv4 uses TCP port 2049.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/exports.5.html" target="_blank" rel="noopener noreferrer">Ubuntu 24.04 <code>exports(5)</code></a>. Access control uses the uid and gid in the RPC request. <code>sec=sys</code> is the default and has no cryptographic security. <code>krb5</code>, <code>krb5i</code>, and <code>krb5p</code> add authentication, integrity, and privacy. <code>root_squash</code> maps uid 0 to the anonymous uid. <code>exportfs</code> chooses 65534. <code>no_root_squash</code> is mainly useful for diskless clients. <code>all_squash</code> maps every user, and the manual mentions it for a public FTP directory. RPC-with-TLS is RFC 9289. A VPN or an SSH tunnel can wrap the traffic instead.</li>
+          <li><a href="https://ubuntu.com/server/docs/how-to/networking/install-nfs/" target="_blank" rel="noopener noreferrer">Ubuntu: install NFS</a>. The package <code>nfs-kernel-server</code> and the file <code>/etc/exports</code>. The how-to’s <code>/scratch</code> example uses <code>*</code> and <code>no_root_squash</code>. This chapter does not use that line.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc5737" target="_blank" rel="noopener noreferrer">RFC 5737</a>. The address block <code>192.0.2.0/24</code> is for documentation. <code>192.0.2.10</code> on this page is that kind of address.</li>
+          <li><a href="https://www.samba.org/samba/history/samba-4.11.0.html" target="_blank" rel="noopener noreferrer">Samba 4.11.0 release notes</a>, 17 September 2019. Default minimum protocol SMB2_02. SMB1 disabled by default and deprecated. <code>lanman auth</code> and <code>encrypt passwords</code> deprecated because they apply only to SMB1. <code>encrypt passwords = yes</code> has been the default since Samba 3.0.0.</li>
+          <li><a href="https://manpages.ubuntu.com/manpages/noble/man5/smb.conf.5.html" target="_blank" rel="noopener noreferrer">Ubuntu 24.04 <code>smb.conf(5)</code></a>. The manual for the Samba 4.19 package. <code>server min protocol</code> defaults to <code>SMB2_02</code>, and the example of the old dialect is <code>NT1</code>. <code>guest ok</code> defaults to <code>no</code>. <code>guest ok = yes</code> requires no password. An empty <code>valid users</code> list allows any user. <code>smb encrypt</code> is a synonym for <code>server smb encrypt</code>. Both default to <code>default</code>. The value that forces encryption is <code>required</code>.</li>
+          <li><a href="https://www.samba.org/samba/docs/current/man-html/smb.conf.5.html" target="_blank" rel="noopener noreferrer"><code>smb.conf(5)</code></a>, Samba’s current manual. The upstream page. It prints the same defaults for <code>server min protocol</code>, <code>guest ok</code>, and <code>smb encrypt</code>. A newer Samba than 4.19 can move one of them, so <code>testparm</code> on the installed package is the check.</li>
+          <li><a href="https://wiki.samba.org/index.php/Setting_up_Samba_as_a_Standalone_Server" target="_blank" rel="noopener noreferrer">Samba wiki: standalone server</a>. The setup this chapter points at for <code>smbpasswd</code> and a server that is not a domain member.</li>
+          <li><a href="https://www.microsoft.com/en-us/security/blog/2017/05/12/wannacrypt-ransomware-worm-targets-out-of-date-systems/" target="_blank" rel="noopener noreferrer">Microsoft Defender, 12 May 2017</a>. WannaCrypt spread by a specially crafted packet to an SMBv1 server. The vulnerability is CVE-2017-0145, fixed in MS17-010.</li>
+          <li><a href="https://learn.microsoft.com/en-us/security-updates/securitybulletins/2017/ms17-010" target="_blank" rel="noopener noreferrer">Microsoft MS17-010</a>, 14 March 2017. A critical update for Windows SMB. Remote code execution against an SMBv1 server.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc959" target="_blank" rel="noopener noreferrer">RFC 959</a>, FTP, October 1985. <code>USER</code> and <code>PASS</code> are Telnet strings on the control connection. The file uses a separate data connection.</li>
+          <li><a href="https://www.rfc-editor.org/rfc/rfc4217" target="_blank" rel="noopener noreferrer">RFC 4217</a>. FTP secured with TLS. That combination is FTPS. It is not SFTP.</li>
+          <li><a href="using-ufw.html">Using UFW</a>. Port 445 is SMB. Port 2049 is the NFS port this chapter allows from one client. Ports 21 and 873 are not rows this guide asks you to open.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 08, backups. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>

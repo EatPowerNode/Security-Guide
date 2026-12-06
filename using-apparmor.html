@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Using AppArmor · A Security Guide for Linux</title>
+  <meta name="description" content="A beginner’s walk through AppArmor: check that it is on, read a profile, confine one command, and read the log.">
+  <meta name="theme-color" content="#f3eee6" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16130f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/css/site.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="site-header">
+    <a class="wordmark" href="index.html">
+      <span>Security Guide</span>
+      <small>for Linux</small>
+    </a>
+    <nav class="site-nav" aria-label="Guide">
+      <a href="index.html">Chapters</a>
+      <a href="signing-in.html">Signing in</a>
+      <a href="the-filesystem.html">Files</a>
+      <a href="using-apparmor.html" aria-current="page">AppArmor</a>
+      <a href="using-ufw.html">UFW</a>
+      <a href="software-updates.html">Updates</a>
+      <a href="systemd.html">systemd</a>
+      <a href="cryptography.html">Crypto</a>
+      <a href="backups.html">Backups</a>
+      <a href="applications.html">Apps</a>
+    </nav>
+  </header>
+
+  <main id="content">
+    <header class="wrap chapter-hero">
+      <p class="crumbs"><a href="index.html">Chapters</a> / 03</p>
+      <p class="chapter-kicker">Chapter 03 · Mandatory access control</p>
+      <h1>Using AppArmor</h1>
+      <p class="deck">AppArmor is a guest list for programs. This chapter shows you how to read one, write a very small one, and watch the kernel enforce it.</p>
+      <ul class="chapter-meta">
+        <li>About 75 minutes to read</li>
+        <li>A terminal and <code>sudo</code></li>
+        <li>A computer you administer</li>
+        <li><time datetime="2026-11">November 2026</time></li>
+      </ul>
+    </header>
+
+    <div class="wrap chapter-grid">
+      <nav class="toc" aria-label="On this page">
+        <p class="toc-label">On this page</p>
+        <ol>
+          <li><a href="#what-you-will-do">What you will do</a></li>
+          <li><a href="#the-idea">The idea</a></li>
+          <li><a href="#check-your-machine">Check your machine</a></li>
+          <li><a href="#install-the-tools">Install the tools</a></li>
+          <li><a href="#already-confined">What is already confined</a></li>
+          <li><a href="#where-rules-live">Where the rules live</a></li>
+          <li><a href="#two-modes">Complain and enforce</a></li>
+          <li><a href="#read-a-profile">Read a profile</a></li>
+          <li><a href="#try-it">Try it</a></li>
+          <li><a href="#read-the-log">Read the log</a></li>
+          <li><a href="#if-it-did-not-behave">If it did not behave</a></li>
+          <li><a href="#remove-the-profile">Remove the profile</a></li>
+          <li><a href="#when-a-program-breaks">When a real program breaks</a></li>
+          <li><a href="#habits">Habits</a></li>
+          <li><a href="#keep-going">Keep going</a></li>
+          <li><a href="#sources">Sources</a></li>
+        </ol>
+      </nav>
+
+      <article class="prose">
+        <h2 id="what-you-will-do">What you will do</h2>
+        <div class="goals">
+          <ol>
+            <li>Tell whether this computer is using AppArmor.</li>
+            <li>Read a profile well enough to see what it allows.</li>
+            <li>Confine one <code>cat</code> command so it can read one file and is refused another.</li>
+            <li>Find that decision in the kernel log.</li>
+            <li>Remove the practice profile when you are done.</li>
+          </ol>
+        </div>
+        <p>Do this on a machine you administer. A personal computer or a virtual machine is the right place. The profile in the practice has a name and no program path, so it applies only to commands you start with <code>aa-exec</code>. The last section removes it. If you stop halfway, use that section before you forget the file is there: profiles left in <code>/etc/apparmor.d</code> are loaded again at boot.</p>
+
+        <h2 id="the-idea">The idea</h2>
+        <p>Linux already decides a lot by asking who you are. Those ordinary file permissions are called discretionary access control, or DAC. If you can read a file, a program you start can read it too. A browser running as you can open your documents, your photos, and your SSH keys, because you can. <a href="signing-in.html">Signing in</a> is where that account comes from. <a href="the-filesystem.html">The filesystem</a> is where the account’s user id, group id, and permission bits are stored on the file.</p>
+        <p class="pull">File permissions ask who you are. AppArmor asks what this program is allowed to do.</p>
+        <p><a href="https://apparmor.net/" target="_blank" rel="noopener noreferrer">AppArmor</a> adds a second decision, called mandatory access control, or MAC. The kernel keeps a profile, a text list of what one program may do, and applies that list no matter who started the program. Both checks have to pass. A profile can refuse a file you are allowed to read. A profile cannot hand a program a file your account is already forbidden to open.</p>
+        <p>That second property is why the practice uses two files you create in your home directory. You can read both of them. The profile will allow one and, once it is enforcing, refuse the other. The refusal is AppArmor’s decision, sitting on top of permissions that already said yes.</p>
+        <div class="compare">
+          <article>
+            <h3>Your account</h3>
+            <p>You can read the note and the secret. A plain <code>cat</code> can read both, because it runs as you.</p>
+          </article>
+          <article>
+            <h3>cat under the profile</h3>
+            <p>The same account, the same files. This one <code>cat</code> may read the note. The secret is off its list.</p>
+          </article>
+        </div>
+        <p>Profiles are enforced by the kernel. The confined program cannot edit its own guest list. A person with permission to load policy can. AppArmor can also confine a program that is running as root: root is allowed to change policy, and a profile still applies to a root process that is inside it. The project describes that as a control in addition to ordinary permissions, including for the superuser. Tasks with no profile stay unconfined, which the <a href="https://docs.kernel.org/admin-guide/LSM/apparmor.html" target="_blank" rel="noopener noreferrer">kernel’s AppArmor page</a> defines as ordinary DAC.</p>
+        <p>AppArmor has been in the mainline kernel since 2.6.36. It can mediate files, network access, and a set of privileges called capabilities, among other things. This chapter stays with files. That is enough to see the whole loop: write the smallest rule you can explain, watch it, enforce it, read the log.</p>
+
+        <h2 id="check-your-machine">Check your machine</h2>
+        <p>AppArmor is one Linux security module. SELinux is another. A machine uses one of them as its main mandatory access control system. Check, and follow the result.</p>
+        <figure class="cmd">
+          <figcaption>Ask AppArmor whether it is enabled. <code>Yes</code> means the kernel feature is on.</figcaption>
+          <pre><code>aa-enabled</code></pre>
+        </figure>
+        <p>If the shell cannot find the command, try <code>/usr/bin/aa-enabled</code> or <code>/usr/sbin/aa-enabled</code>. The manual is <a href="https://apparmor.net/man/aa-enabled/" target="_blank" rel="noopener noreferrer"><code>aa-enabled</code></a>.</p>
+        <figure class="cmd">
+          <figcaption>The same fact, read from the kernel. <code>Y</code> means on. <code>N</code> means the module is present and turned off.</figcaption>
+          <pre><code>cat /sys/module/apparmor/parameters/enabled</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Is the service that loads profiles at boot running? <code>active</code> is what you want.</figcaption>
+          <pre><code>systemctl is-active apparmor</code></pre>
+        </figure>
+        <p>If the shell says <code>systemctl</code> is missing, <code>aa-enabled</code> is the check that matters. If <code>aa-enabled</code> prints <code>Yes</code> and the service is <code>inactive</code>, start the service and check again:</p>
+        <figure class="cmd">
+          <figcaption>Start the service that loads profiles at boot.</figcaption>
+          <pre><code>sudo systemctl start apparmor
+systemctl is-active apparmor</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>If this command exists, it reports SELinux. No output, or “command not found”, is normal on an AppArmor machine.</figcaption>
+          <pre><code>command -v getenforce &gt;/dev/null &amp;&amp; getenforce || echo "getenforce is not installed"</code></pre>
+        </figure>
+        <div class="note stop">
+          <p class="note-label">Stop here if this is a SELinux machine</p>
+          <p><code>Enforcing</code> or <code>Permissive</code> means SELinux is the mandatory access control system. Leave it in place. Use the <a href="https://docs.fedoraproject.org/en-US/quick-docs/selinux-getting-started/" target="_blank" rel="noopener noreferrer">Fedora SELinux getting-started guide</a> for the practice, and keep reading here only for the idea. Enabling AppArmor on that machine is a separate project, with boot settings, and this chapter does not walk through it.</p>
+        </div>
+        <div class="note careful">
+          <p class="note-label">If AppArmor is off</p>
+          <p>A missing <code>/sys/module/apparmor</code> directory, or <code>aa-enabled</code> printing <code>No</code>, means there is no AppArmor policy to practice against. Turning it on means the kernel was built with it and the boot configuration selects it. Follow your distribution’s guide for that boot setting. <a href="https://wiki.archlinux.org/title/AppArmor" target="_blank" rel="noopener noreferrer">Arch’s AppArmor page</a> and <a href="https://wiki.debian.org/AppArmor" target="_blank" rel="noopener noreferrer">Debian’s AppArmor page</a> cover the case where the feature is available and still switched off. Skip the practice until <code>aa-enabled</code> prints <code>Yes</code>.</p>
+        </div>
+        <p>These are the usual defaults. Your check above is the authority for the computer in front of you.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Where</th>
+                <th scope="col">What people usually find</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Ubuntu, Linux Mint, Pop!_OS</td>
+                <td>AppArmor is installed and loaded by default. <a href="https://documentation.ubuntu.com/server/how-to/security/apparmor/index.html" target="_blank" rel="noopener noreferrer">Ubuntu’s server guide</a> is the distribution manual. Linux Mint 22.3, on the Ubuntu 24.04 base, answers <code>Yes</code> to <code>aa-enabled</code> and ships parser 4.0.1.</td>
+              </tr>
+              <tr>
+                <td>Debian</td>
+                <td>AppArmor is available, and current Debian installs enable it by default. Confirm with <code>aa-enabled</code>. The <a href="https://wiki.debian.org/AppArmor" target="_blank" rel="noopener noreferrer">Debian wiki</a> is the page to follow when you need Debian’s own switches.</td>
+              </tr>
+              <tr>
+                <td>openSUSE Leap 15</td>
+                <td>AppArmor is the default, with a YaST module as well as the terminal tools. The <a href="https://doc.opensuse.org/documentation/leap/security/html/book-security/part-apparmor.html" target="_blank" rel="noopener noreferrer">Leap security guide</a> has the long version.</td>
+              </tr>
+              <tr>
+                <td>openSUSE Tumbleweed, new installs since February 2025</td>
+                <td>The installer defaults to SELinux in enforcing mode. AppArmor remains a choice in the installer. Existing installations were left as they were. <a href="https://news.opensuse.org/2025/02/13/tw-plans-to-adopt-selinux-as-default/" target="_blank" rel="noopener noreferrer">openSUSE News</a> announced the change.</td>
+              </tr>
+              <tr>
+                <td>Fedora, RHEL, CentOS Stream, Rocky, AlmaLinux</td>
+                <td>SELinux is the default. Use the Fedora guide linked above.</td>
+              </tr>
+              <tr>
+                <td>Arch Linux</td>
+                <td>The packages exist, and AppArmor stays off until you enable it at boot. Use the Arch wiki linked above.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p><a href="https://apparmor.net/about/distros/" target="_blank" rel="noopener noreferrer">AppArmor’s distribution list</a> and the page <a href="https://apparmor.net/about/apparmor_vs_selinux/" target="_blank" rel="noopener noreferrer">AppArmor and SELinux</a> are the upstream maps if you want the wider picture.</p>
+
+        <h2 id="install-the-tools">Install the tools</h2>
+        <p><code>sudo</code> will ask for your password and will not echo it as you type. On Ubuntu, Debian, and Linux Mint:</p>
+        <figure class="cmd">
+          <figcaption>Install the base service, if it is missing, and the day-to-day profile tools.</figcaption>
+          <pre><code>sudo apt update
+sudo apt install apparmor apparmor-utils</code></pre>
+        </figure>
+        <p>On those systems the <code>apparmor</code> package already provides <code>aa-enabled</code>, <code>aa-status</code>, <code>aa-exec</code>, and <code>apparmor_parser</code>. The <a href="https://documentation.ubuntu.com/server/how-to/security/apparmor/index.html" target="_blank" rel="noopener noreferrer">Ubuntu guide</a> describes <code>apparmor-utils</code> as the optional package with the utilities that change modes and build profiles: <code>aa-complain</code>, <code>aa-enforce</code>, <code>aa-genprof</code>, and <code>aa-logprof</code>. A default desktop can have AppArmor running before that second package is installed. This chapter uses both.</p>
+        <p>On openSUSE, the upstream getting-started guide installs the tools with:</p>
+        <figure class="cmd">
+          <figcaption>openSUSE package names, from AppArmor’s own confine-an-application guide.</figcaption>
+          <pre><code>sudo zypper install apparmor-parser apparmor-utils</code></pre>
+        </figure>
+        <p>There is an extra package called <code>apparmor-profiles</code> full of additional example profiles, many of them shipped in complain mode. Leave it uninstalled for this chapter. It is reading material, and it is optional.</p>
+
+        <h2 id="already-confined">What is already confined</h2>
+        <figure class="cmd">
+          <figcaption>List loaded profiles and which mode each one is in. This needs root.</figcaption>
+          <pre><code>sudo aa-status</code></pre>
+        </figure>
+        <p>Without <code>sudo</code>, <code>aa-status</code> can stop after two lines and still be telling the truth:</p>
+        <figure class="sample">
+          <figcaption>What an unprivileged run can look like. The module is on. The profile list is reserved for an administrator.</figcaption>
+          <pre><code>You do not have enough privilege to read the profile set.
+apparmor module is loaded.</code></pre>
+        </figure>
+        <p>With <code>sudo</code>, the report groups profiles under headings. You will see an enforce count and a complain count. Newer versions also mention unconfined, kill, or prompt. A long list is normal. Desktop installs show browsers, chat programs, and Flatpak or snap helpers because those packages shipped their own profiles. Many other programs are absent from the list. Absent means unconfined, which means ordinary file permissions and nothing more.</p>
+        <p>The kernel’s own list is the file <code>/sys/kernel/security/apparmor/profiles</code>. Reading it also needs root on a typical desktop. <code>aa-status</code> is the command you will use day to day. Its manual is <a href="https://apparmor.net/man/aa-status/" target="_blank" rel="noopener noreferrer"><code>aa-status</code></a>.</p>
+        <div class="note idea">
+          <p class="note-label">A calm reading of “unconfined”</p>
+          <p>Unconfined is the ordinary state of a program that has no profile. Ordinary file permissions still apply. The kernel documentation says that state is equivalent to standard Linux DAC. You can leave those programs for a later day.</p>
+        </div>
+
+        <h2 id="where-rules-live">Where the rules live</h2>
+        <p>Profiles are text files, almost always under <code>/etc/apparmor.d/</code>. Have a look, and open one file in a pager. <code>less</code> uses the arrow keys, and <code>q</code> quits. Change nothing in this step.</p>
+        <figure class="cmd">
+          <figcaption>Names of profiles, plus a few directories the tools expect.</figcaption>
+          <pre><code>ls /etc/apparmor.d</code></pre>
+        </figure>
+        <p>You are looking for three kinds of names. A file like <code>usr.bin.man</code> is a profile whose traditional name is the program path with slashes turned into dots, so <code>/usr/bin/man</code>. Newer profiles are often named after the application instead, for example <code>firefox</code>. The <a href="https://apparmor.net/getting-started/confine-your-application/" target="_blank" rel="noopener noreferrer">upstream tutorial</a> describes both habits. Directories are shared machinery:</p>
+        <ul>
+          <li><code>tunables/</code> holds nicknames for paths. <code>@{HOME}</code> is defined in <code>tunables/home</code> and means each home directory, which on a normal machine is <code>/home/*/</code> and <code>/root/</code>.</li>
+          <li><code>abstractions/</code> holds bundles of rules that many profiles include, such as <code>base</code> for libraries and locales.</li>
+          <li><code>local/</code> is where you put small site-specific additions. Read <code>/etc/apparmor.d/local/README</code> before you edit anything there. The idea is also written up in the <a href="https://apparmor.net/profiles/Policy_Layout/" target="_blank" rel="noopener noreferrer">policy layout</a> doc: a small addition in <code>local/</code> survives a package update that replaces the shipped profile.</li>
+          <li><code>disable/</code>, if you see it, holds symlinks. A profile linked there is skipped by the boot scripts.</li>
+          <li><code>force-complain/</code>, if you see it, holds symlinks to profiles that should load in complain mode at boot.</li>
+          <li><code>abi/</code> holds feature versions used by newer policy. You can ignore it until a profile starts with an <code>abi</code> line.</li>
+        </ul>
+        <figure class="cmd">
+          <figcaption>See the nickname this chapter relies on. This file is maintained by the AppArmor package.</figcaption>
+          <pre><code>less /etc/apparmor.d/tunables/home</code></pre>
+        </figure>
+        <p>Then open any one profile file the same way, for example whatever <code>ls /etc/apparmor.d/usr.bin.*</code> prints first. You are hunting for landmarks: a program path or a <code>profile</code> line, lines that say <code>#include</code> or <code>include</code>, and rules that end in a comma. Press <code>q</code> and leave the file as you found it.</p>
+
+        <h2 id="two-modes">Complain and enforce</h2>
+        <p>A loaded profile is in one mode. The two you need now:</p>
+        <ul>
+          <li><strong>Enforce</strong> is the default. Anything the profile does not allow is blocked and logged. The kernel records <code>apparmor="DENIED"</code>.</li>
+          <li><strong>Complain</strong>, also called learning mode, does not block. The program proceeds, and the kernel logs the access it would have refused, usually as <code>apparmor="ALLOWED"</code>. You use this while you are still finding out what a program needs.</li>
+        </ul>
+        <p>The mode can live in the file as <code>flags=(complain)</code>, or you can set it with <code>aa-complain</code> and <code>aa-enforce</code> once <code>apparmor-utils</code> is installed. Those two commands rewrite the profile and reload it. The manual pages are <a href="https://apparmor.net/man/aa-complain/" target="_blank" rel="noopener noreferrer"><code>aa-complain</code></a> and <a href="https://apparmor.net/man/aa-enforce/" target="_blank" rel="noopener noreferrer"><code>aa-enforce</code></a>. The practice below edits the flag by hand so you can see it, then loads the file with <code>apparmor_parser</code>.</p>
+        <p><code>aa-status</code> may also list unconfined, kill, or prompt. Unconfined on a loaded profile means a profile is present and is not restricting the program. Kill and prompt are stricter or interactive modes. Leave them for later. The <a href="https://apparmor.net/profiles/profile-types-and-syntax/" target="_blank" rel="noopener noreferrer">profile syntax chapter</a> is the reference for flags.</p>
+
+        <h2 id="read-a-profile">Read a profile</h2>
+        <p>This is the whole practice profile. It is original to this guide. It does not attach itself to <code>cat</code> for the whole machine. It has a name, <code>aa-demo</code>, and waits until a command asks for that name.</p>
+        <figure class="profile">
+          <figcaption>Learning version. File path once you install it: <code>/etc/apparmor.d/aa-demo</code></figcaption>
+          <pre><code>#include &lt;tunables/global&gt;
+
+# Practice profile. Remove this file when you finish the chapter.
+profile aa-demo flags=(complain) {
+  #include &lt;abstractions/base&gt;
+  #include &lt;abstractions/consoles&gt;
+
+  # cat may read, map, and re-run itself inside this profile.
+  /{usr/,}bin/cat mrix,
+
+  @{HOME}/aa-demo/hello.txt r,
+}</code></pre>
+        </figure>
+        <p>Read it from the top.</p>
+        <dl class="words">
+          <dt><code>#include &lt;tunables/global&gt;</code></dt>
+          <dd>Outside the braces, on purpose. Tunables define words such as <code>@{HOME}</code> before the rules are read. <code>#include</code> is a directive, in the same family as a C include. A space after the <code>#</code> turns the line into a comment, and the words never get defined. Current AppArmor also accepts <code>include</code> without the hash. This guide uses <code>#include</code> because older parsers accept it too.</dd>
+          <dt><code>profile aa-demo flags=(complain)</code></dt>
+          <dd>The profile’s name is <code>aa-demo</code>. Nothing in the header is a program path, so starting <code>cat</code> normally does not enter this profile. <code>flags=(complain)</code> is the dress rehearsal. With the flag removed, the profile enforces, because enforce is the default when no mode is written down.</dd>
+          <dt><code>#include &lt;abstractions/base&gt;</code></dt>
+          <dd>Inside the braces, because an abstraction is a bundle of rules. <code>base</code> lets a normal program find its libraries, locales, and a few other things every process needs. You do not list each <code>.so</code> yourself. <code>consoles</code> lets it talk to your terminal. The abstraction files live in <code>/etc/apparmor.d/abstractions/</code>, and there is a <a href="https://apparmor.net/profiles/profiles-abstractions/" target="_blank" rel="noopener noreferrer">short upstream page about them</a>.</dd>
+          <dt><code>/{usr/,}bin/cat mrix,</code></dt>
+          <dd>The braces mean “both paths”: <code>/bin/cat</code> and <code>/usr/bin/cat</code>. The letters are permissions, and the comma ends the rule. <code>m</code> maps the file into memory, which a program needs in order to run. <code>r</code> reads it. <code>ix</code> means “if this program starts that file, stay in this same profile.” A bare <code>x</code> is a syntax error. The parser wants a letter in front of it: <code>i</code>, <code>p</code>, or <code>u</code>.</dd>
+          <dt><code>@{HOME}/aa-demo/hello.txt r,</code></dt>
+          <dd>Read permission on that one file, in every home directory the tunable covers. The secret file is absent. In enforce mode, absent means refused.</dd>
+        </dl>
+        <p>Rules you will meet in shipped profiles, and can ignore until you see them:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Letters</th>
+                <th scope="col">Meaning</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>r</code></td>
+                <td>Read.</td>
+              </tr>
+              <tr>
+                <td><code>w</code></td>
+                <td>Write. In AppArmor this includes creating and removing the file. The language reference is the <a href="https://gitlab.com/apparmor/apparmor/-/wikis/QuickProfileLanguage" target="_blank" rel="noopener noreferrer">quick profile language</a> page.</td>
+              </tr>
+              <tr>
+                <td><code>k</code></td>
+                <td>Take a file lock.</td>
+              </tr>
+              <tr>
+                <td><code>m</code></td>
+                <td>Map the file into memory as executable.</td>
+              </tr>
+              <tr>
+                <td><code>ix</code></td>
+                <td>Execute it and keep the current profile.</td>
+              </tr>
+              <tr>
+                <td><code>px</code></td>
+                <td>Execute it under the profile that belongs to that other program.</td>
+              </tr>
+              <tr>
+                <td><code>ux</code></td>
+                <td>Execute it with no AppArmor profile. Treat <code>ux</code> in a shipped file as a hole in the list. Leave those lines alone while you are learning.</td>
+              </tr>
+              <tr>
+                <td><code>*</code> and <code>**</code></td>
+                <td><code>*</code> matches names in one directory. <code>**</code> also matches directories underneath. <code>owner</code> in front of a path means “only when the file belongs to the user running the program.”</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Every rule ends with a comma. Include lines do not. If the parser points at a line that looks fine, the missing comma is often on the line above. The full grammar is in the <a href="https://apparmor.net/man/apparmor.d/" target="_blank" rel="noopener noreferrer"><code>apparmor.d</code> manual</a>.</p>
+        <div class="note stop">
+          <p class="note-label">Keep this profile off your shell</p>
+          <p>The practice confines <code>cat</code>, and only when you ask for <code>aa-demo</code> by name. A profile attached to <code>bash</code>, <code>dash</code>, or your terminal would apply to the session you are using to fix a mistake. Stay with the file in this chapter.</p>
+        </div>
+
+        <h2 id="try-it">Try it</h2>
+        <p>Four moves: create two files and read them as yourself, load the profile in complain mode, run <code>cat</code> under the profile, then switch the profile to enforce and run <code>cat</code> again.</p>
+
+        <h3>Make two files</h3>
+        <figure class="cmd">
+          <figcaption>Create a note and a secret you are allowed to read. Then prove you can read both.</figcaption>
+          <pre><code>mkdir -p "$HOME/aa-demo"
+printf '%s\n' 'Hello from the note.' &gt; "$HOME/aa-demo/hello.txt"
+printf '%s\n' 'This file is the secret.' &gt; "$HOME/aa-demo/secret.txt"
+cat "$HOME/aa-demo/hello.txt"
+cat "$HOME/aa-demo/secret.txt"</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Both files print. File permissions are allowing this.</figcaption>
+          <pre><code>Hello from the note.
+This file is the secret.</code></pre>
+        </figure>
+
+        <h3>Install the profile in complain mode</h3>
+        <p>The quoted <code>'EOF'</code> copies the file exactly, so the shell does not edit it on the way through. After you paste the block, the terminal waits for the final <code>EOF</code> line.</p>
+        <figure class="cmd">
+          <figcaption>Write <code>/etc/apparmor.d/aa-demo</code>. The angle brackets are part of the profile.</figcaption>
+          <pre><code>sudo tee /etc/apparmor.d/aa-demo &gt;/dev/null &lt;&lt;'EOF'
+#include &lt;tunables/global&gt;
+
+# Practice profile. Remove this file when you finish the chapter.
+profile aa-demo flags=(complain) {
+  #include &lt;abstractions/base&gt;
+  #include &lt;abstractions/consoles&gt;
+
+  # cat may read, map, and re-run itself inside this profile.
+  /{usr/,}bin/cat mrix,
+
+  @{HOME}/aa-demo/hello.txt r,
+}
+EOF</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Check the grammar without loading the profile. <code>-Q</code> skips the kernel. <code>-K</code> skips the cache. Silence means the file parsed.</figcaption>
+          <pre><code>sudo apparmor_parser -Q -K /etc/apparmor.d/aa-demo</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Load it. <code>-a</code> adds a profile that is not loaded yet.</figcaption>
+          <pre><code>sudo apparmor_parser -a /etc/apparmor.d/aa-demo</code></pre>
+        </figure>
+        <p>A successful load reports an addition and names <code>aa-demo</code>. If your parser prints nothing, that can still be success. Confirm the kernel’s view. You want the word <code>complain</code>.</p>
+        <figure class="cmd">
+          <figcaption>The kernel’s list is the one that matters.</figcaption>
+          <pre><code>sudo grep aa-demo /sys/kernel/security/apparmor/profiles</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>Example of a loaded learning profile.</figcaption>
+          <pre><code>aa-demo (complain)</code></pre>
+        </figure>
+        <p><code>apparmor_parser</code> is documented in the <a href="https://apparmor.net/man/apparmor_parser/" target="_blank" rel="noopener noreferrer">parser manual</a>. <code>-r</code> replaces a profile that is already loaded. Use <code>-r</code> from here on if you edit the file. Using <code>-a</code> a second time fails because the name is already taken.</p>
+
+        <h3>Run cat in complain mode</h3>
+        <p>Use <code>sudo</code> for <code>aa-exec</code>. On current AppArmor, an ordinary user who enters a profile can end up with that profile stacked together with unconfined, written <code>aa-demo//&amp;unconfined</code>. The unconfined half still allows the read, so the secret would print even in enforce mode. Root has the capability that enters the profile as written, so for this one command root is inside <code>aa-demo</code>. The wiki page on <a href="https://gitlab.com/apparmor/apparmor/-/wikis/unprivileged_unconfined_restriction" target="_blank" rel="noopener noreferrer">unprivileged unconfined restrictions</a> is the detailed version. Your shell expands <code>$HOME</code> before <code>sudo</code> sees the line, so the path is still your home directory.</p>
+        <figure class="cmd">
+          <figcaption>Both reads go through the profile. Complain mode should allow both.</figcaption>
+          <pre><code>sudo aa-exec -p aa-demo -- cat "$HOME/aa-demo/hello.txt"
+sudo aa-exec -p aa-demo -- cat "$HOME/aa-demo/secret.txt"</code></pre>
+        </figure>
+        <p>Both sentences should print. Complain mode is a dress rehearsal: the secret is allowed through, and a log line may say <code>ALLOWED</code> for it. If <code>aa-exec</code> says the profile does not exist, the load did not stick. The message looks like <code>aa-exec: ERROR: profile 'aa-demo' does not exist</code>. Go back to the parser step. The <a href="https://apparmor.net/man/aa-exec/" target="_blank" rel="noopener noreferrer"><code>aa-exec</code> manual</a> describes <code>-p</code>.</p>
+
+        <h3>Switch the same profile to enforce</h3>
+        <p>Replace the file with the same rules and no mode flag. No flag means enforce.</p>
+        <figure class="cmd">
+          <figcaption>Write the enforcing version over the same path.</figcaption>
+          <pre><code>sudo tee /etc/apparmor.d/aa-demo &gt;/dev/null &lt;&lt;'EOF'
+#include &lt;tunables/global&gt;
+
+# Practice profile. Remove this file when you finish the chapter.
+profile aa-demo {
+  #include &lt;abstractions/base&gt;
+  #include &lt;abstractions/consoles&gt;
+
+  # cat may read, map, and re-run itself inside this profile.
+  /{usr/,}bin/cat mrix,
+
+  @{HOME}/aa-demo/hello.txt r,
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/aa-demo
+sudo grep aa-demo /sys/kernel/security/apparmor/profiles</code></pre>
+        </figure>
+        <figure class="sample">
+          <figcaption>The mode word changes. The name stays.</figcaption>
+          <pre><code>aa-demo (enforce)</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>The note is on the list. The secret is not.</figcaption>
+          <pre><code>sudo aa-exec -p aa-demo -- cat "$HOME/aa-demo/hello.txt"
+sudo aa-exec -p aa-demo -- cat "$HOME/aa-demo/secret.txt"</code></pre>
+        </figure>
+        <p>The note prints. The secret fails with <code>Permission denied</code>, and <code>cat</code> exits with an error. Then read the secret once without the profile:</p>
+        <figure class="cmd">
+          <figcaption>Your account, no <code>aa-exec</code>. File permissions still allow this.</figcaption>
+          <pre><code>cat "$HOME/aa-demo/secret.txt"</code></pre>
+        </figure>
+        <p>The secret prints again. The file is the same, and your account is the same. The profile was the thing that refused <code>cat</code>.</p>
+        <div class="note idea">
+          <p class="note-label">The message looks familiar</p>
+          <p><code>Permission denied</code> is also what you see when DAC refuses a read. The log line, with <code>apparmor="DENIED"</code> and <code>profile="aa-demo"</code>, is how you know this refusal came from the profile.</p>
+        </div>
+
+        <h2 id="read-the-log">Read the log</h2>
+        <p>AppArmor writes to the kernel log. Where that log is visible depends on the machine: the systemd journal, <code>dmesg</code>, <code>/var/log/syslog</code>, or <code>/var/log/audit/audit.log</code>. Start with the journal. The <a href="https://apparmor.net/" target="_blank" rel="noopener noreferrer">AppArmor documentation home</a> uses the same source.</p>
+        <figure class="cmd">
+          <figcaption>Kernel messages from the last few minutes, kept to lines that name this profile.</figcaption>
+          <pre><code>sudo journalctl -k --since "20 min ago" --no-pager | grep aa-demo</code></pre>
+        </figure>
+        <p>A denial is shaped like this. The timestamp, pid, and home directory will be yours.</p>
+        <figure class="sample">
+          <figcaption>The fields that matter, in the shape AppArmor uses. This line is an illustration, not a copy from your machine.</figcaption>
+          <pre><code>apparmor="DENIED" operation="open" profile="aa-demo" name="/home/ada/aa-demo/secret.txt" pid=4211 comm="cat" requested_mask="r" denied_mask="r"</code></pre>
+        </figure>
+        <ul>
+          <li><code>apparmor</code> is <code>DENIED</code> in enforce mode. In complain mode the same event is usually <code>ALLOWED</code>, and <code>denied_mask</code> still shows what enforce mode would have blocked. The upstream confine tutorial shows that <code>ALLOWED</code> shape while a profile is learning.</li>
+          <li><code>operation</code> is what was attempted. <code>open</code> is a file open.</li>
+          <li><code>profile</code> is who decided. You want <code>aa-demo</code>.</li>
+          <li><code>name</code> is the file or other object.</li>
+          <li><code>comm</code> is the program, here <code>cat</code>.</li>
+          <li><code>requested_mask</code> is the permission it wanted. <code>r</code> is read.</li>
+        </ul>
+        <p>A successful read of <code>hello.txt</code> often produces no log line. Silence plus the sentence printing means the rule allowed it. Logs are for the events the profile did not expect.</p>
+        <p>If the journal is empty, try:</p>
+        <figure class="cmd">
+          <figcaption>Other places the same kernel message is copied.</figcaption>
+          <pre><code>sudo dmesg | grep aa-demo
+sudo grep aa-demo /var/log/syslog /var/log/audit/audit.log</code></pre>
+        </figure>
+        <p>An empty log does not undo what <code>cat</code> just did. Audit settings sometimes drop the record. The <a href="https://apparmor.net/monitoring/denial_quick_guide/" target="_blank" rel="noopener noreferrer">denial quick guide</a> and <a href="https://apparmor.net/monitoring/configure-and-fix-denial/" target="_blank" rel="noopener noreferrer">configure-and-fix-a-denial</a> page are the upstream versions of this skill, once you are reading denials from a real application.</p>
+
+        <h2 id="if-it-did-not-behave">If it did not behave</h2>
+        <ul>
+          <li><strong>The parser says <code>x</code> must be preceded by an exec qualifier.</strong> The cat line has to say <code>mrix</code>, with the <code>i</code> before the <code>x</code>. A bare <code>x</code> is invalid. This was checked against AppArmor parser 4.0.1.</li>
+          <li><strong>The parser cannot find an include.</strong> <code>abstractions/base</code> or <code>abstractions/consoles</code> is missing, which means the <code>apparmor</code> package is incomplete. Install it, then run the syntax check again. If consoles is truly absent on your release, delete that one include line and recheck.</li>
+          <li><strong><code>-a</code> says the profile already exists.</strong> You are editing, so reload with <code>sudo apparmor_parser -r /etc/apparmor.d/aa-demo</code>.</li>
+          <li><strong><code>aa-exec</code> says the profile does not exist.</strong> It was never loaded, or you removed it. Repeat the <code>-a</code> load and the <code>grep</code>.</li>
+          <li><strong>The secret still prints in enforce mode.</strong> Check the grep output says <code>(enforce)</code>. If the profile name in the log contains <code>//&amp;unconfined</code>, the command was not run with <code>sudo</code>. If the mode is enforce, sudo was used, and the secret still prints, some included rule is allowing that path. Add an explicit deny, which beats an allow, then reload:</li>
+        </ul>
+        <figure class="profile">
+          <figcaption>One extra line, placed under the hello.txt rule, if you truly need it.</figcaption>
+          <pre><code>  deny @{HOME}/aa-demo/secret.txt r,</code></pre>
+        </figure>
+        <figure class="cmd">
+          <figcaption>Reload after that edit.</figcaption>
+          <pre><code>sudo apparmor_parser -r /etc/apparmor.d/aa-demo</code></pre>
+        </figure>
+        <p>The <code>local/README</code> on a packaged system puts the same fact in packaging language: deny rules are applied so that a later allow does not hand back something the profile already refused. For this tiny profile you only need the deny line if the secret stays readable in enforce mode.</p>
+        <ul>
+          <li><strong>The note is refused too.</strong> Look at <code>name=</code> and <code>requested_mask=</code> in the log. If <code>name</code> is the <code>cat</code> binary and the mask mentions <code>m</code>, the cat line is missing <code>m</code>. If <code>name</code> is a terminal under <code>/dev/pts</code>, the consoles abstraction is missing. If <code>name</code> is a library under <code>/usr/lib</code> or <code>/lib</code>, the base abstraction is missing. Add the smallest rule that matches that line, reload with <code>-r</code>, and try the note again.</li>
+          <li><strong>The parser warns that the profile has no feature abi.</strong> Expected. This file uses the traditional form so it stays readable on older parsers. The warning is worth reading later, in the <a href="https://apparmor.net/man/apparmor.d/" target="_blank" rel="noopener noreferrer">manual’s ABI section</a>. The profile can still load. Avoid <code>abi &lt;abi/kernel&gt;,</code>. Upstream tells policy authors to pin a real abi version when they need new features, and to keep <code>kernel</code> out of shipped files.</li>
+        </ul>
+
+        <h2 id="remove-the-profile">Remove the profile</h2>
+        <p>Do this when the experiment makes sense, and also if you want to stop in the middle. <code>-R</code> takes the profile back out of the kernel. Deleting the file keeps the boot scripts from loading it tomorrow. If <code>-R</code> says the profile is not loaded, continue to the <code>rm</code>. The file is the part that would come back.</p>
+        <figure class="cmd">
+          <figcaption>Unload <code>aa-demo</code>, delete its file, and confirm the kernel list no longer has it.</figcaption>
+          <pre><code>sudo apparmor_parser -R /etc/apparmor.d/aa-demo
+sudo rm -f /etc/apparmor.d/aa-demo
+sudo grep aa-demo /sys/kernel/security/apparmor/profiles || echo "aa-demo is gone"</code></pre>
+        </figure>
+        <p>The practice files in your home directory are ordinary text. Remove them when you want them gone:</p>
+        <figure class="cmd">
+          <figcaption>Optional. This does not touch AppArmor.</figcaption>
+          <pre><code>rm -rf "$HOME/aa-demo"</code></pre>
+        </figure>
+
+        <h2 id="when-a-program-breaks">When a real program breaks</h2>
+        <p>The loop is the same when a program you actually use starts failing after a profile change, or when <code>sudo aa-status</code> shows it under enforce and the failure is new.</p>
+        <ol>
+          <li>Read the log. Find <code>profile=</code> and <code>name=</code>. Believe those two fields before you believe a guess.</li>
+          <li>If the program shipped with your distribution, put that one profile in complain mode so the program works while you learn what it needed. Use the program’s path, after you have read it:</li>
+        </ol>
+        <figure class="cmd">
+          <figcaption>Learning mode for one program. Replace the path. This updates the profile file, including its mode flag, and reloads it, so the mode is still there after a reboot.</figcaption>
+          <pre><code>sudo aa-complain /full/path/to/program</code></pre>
+        </figure>
+        <ol start="3">
+          <li>Use the program once, the way you normally do.</li>
+          <li>For a small extra permission, prefer <code>/etc/apparmor.d/local/…</code> when the shipped profile has a <code>local/</code> include near the bottom. A package update can replace the shipped file and will leave the local file alone. The layout document and <code>local/README</code> both describe this.</li>
+          <li>When the log has several events and you want help turning them into rules, run <code>sudo aa-logprof</code>. It reads complain-mode events and asks you, one by one, whether to allow or deny them. The manual is <a href="https://apparmor.net/man/aa-logprof/" target="_blank" rel="noopener noreferrer"><code>aa-logprof</code></a>. For a brand-new program, <a href="https://apparmor.net/getting-started/generate-with-aa-genprof/" target="_blank" rel="noopener noreferrer"><code>aa-genprof</code></a> is the same idea from an empty profile: it puts the program in complain mode, you exercise it, and the tool walks the log. Its manual is <a href="https://apparmor.net/man/aa-genprof/" target="_blank" rel="noopener noreferrer"><code>aa-genprof</code></a>.</li>
+          <li>When the program works and the rules still match what you meant, put that profile back to enforce:</li>
+        </ol>
+        <figure class="cmd">
+          <figcaption>Enforce the same program you moved to complain mode.</figcaption>
+          <pre><code>sudo aa-enforce /full/path/to/program</code></pre>
+        </figure>
+        <p>Complain mode on the one profile is the repair that leaves every other profile enforcing. Old forum posts sometimes say to disable AppArmor, or to run <code>aa-disable</code> on a profile, or to stop the <code>apparmor</code> service. Those turn protection off. <code>aa-disable</code> is a real command, and this chapter’s repair is the narrower one: complain mode, a log reading, then enforce again.</p>
+        <p>Attaching a profile so that a program enters it every time it starts, with the path on the profile header, is the next skill after this one. AppArmor’s <a href="https://apparmor.net/getting-started/confine-your-application/" target="_blank" rel="noopener noreferrer">confine-an-application guide</a> is written for that, using a desktop program as the example. Snap packages already ship profiles. Those are a different layout, and hand-editing them is outside this chapter.</p>
+
+        <h2 id="habits">Habits</h2>
+        <ul>
+          <li>Explain a rule before you enforce it. If you cannot point at the program behavior that needs it, leave the profile in complain mode.</li>
+          <li>Allow a program the directory it uses for its own work. Be slow to allow your whole home directory.</li>
+          <li>Keep practice profiles named, and remove them. Attach a profile to a real program when you mean that program to live inside it.</li>
+          <li>Put small local exceptions in <code>/etc/apparmor.d/local/</code>, after you have seen the include in the shipped file.</li>
+          <li>Read <code>profile=</code> and <code>name=</code> before you change a rule.</li>
+          <li>Leave your shell, your display manager, and <code>sudo</code> themselves out of experiments.</li>
+        </ul>
+        <p>You now have the loop every AppArmor task uses. Write the smallest rule you can explain, watch it in complain mode, enforce it, and read the log when you were wrong.</p>
+
+        <h2 id="words">Words from this chapter</h2>
+        <dl class="words">
+          <dt>DAC</dt>
+          <dd>Discretionary access control. The ordinary Unix permissions that follow the user and the file’s mode bits.</dd>
+          <dt>MAC</dt>
+          <dd>Mandatory access control. Rules the kernel applies in addition to DAC. AppArmor and SELinux are two implementations.</dd>
+          <dt>LSM</dt>
+          <dd>Linux security module. The kernel interface AppArmor uses. The <a href="https://apparmor.net/about/lsm_introduction/" target="_blank" rel="noopener noreferrer">LSM introduction</a> is the short upstream essay.</dd>
+          <dt>Profile</dt>
+          <dd>The text file that lists what one program may do.</dd>
+          <dt>Enforce</dt>
+          <dd>Block and log anything the profile does not allow.</dd>
+          <dt>Complain</dt>
+          <dd>Allow the program to continue, and log what enforce mode would have blocked.</dd>
+          <dt>Tunable</dt>
+          <dd>A nickname for a path, such as <code>@{HOME}</code>, defined under <code>tunables/</code>.</dd>
+          <dt>Abstraction</dt>
+          <dd>A reusable bundle of rules, included inside a profile.</dd>
+          <dt>Unconfined</dt>
+          <dd>No AppArmor restrictions. Ordinary DAC still applies.</dd>
+        </dl>
+
+        <h2 id="keep-going">Keep going</h2>
+        <p>The next chapter is the firewall. AppArmor decides what a program may do after a connection is accepted. UFW decides whether that connection is accepted. The port opened in <a href="signing-in.html">Signing in</a> is the first rule. Software updates comes after the firewall, and it is how those programs get the distributor’s fixes. systemd comes after the updates, and it is how those programs are started and reloaded. Cryptography comes after systemd, and it is how a file is encrypted to a public key.</p>
+        <p>A good order, when you want more than this chapter:</p>
+        <ol>
+          <li><a href="using-ufw.html">Using UFW</a>. Common ports, a moved SSH port, and the difference between reject and drop.</li>
+          <li><a href="software-updates.html">Software updates</a>, after the firewall. apt, dpkg underneath it, and a server that updates at 02:00.</li>
+          <li><a href="systemd.html">systemd</a>, after the updates. Reload, restart, and a unit of your own.</li>
+          <li><a href="cryptography.html">Cryptography</a>, after systemd. RSA-2048, an elliptic curve, or ML-KEM-768.</li>
+          <li><a href="https://apparmor.net/getting-started/" target="_blank" rel="noopener noreferrer">Getting started</a>, then <a href="https://apparmor.net/getting-started/confine-your-application/" target="_blank" rel="noopener noreferrer">confine an application</a>, which is how a profile attaches to a real program path.</li>
+          <li><a href="https://apparmor.net/getting-started/generate-with-aa-genprof/" target="_blank" rel="noopener noreferrer">Generate a profile with <code>aa-genprof</code></a> when you would rather let a tool draft the rules from a live run.</li>
+          <li>The <a href="https://apparmor.net/monitoring/denial_quick_guide/" target="_blank" rel="noopener noreferrer">denial quick guide</a> and <a href="https://apparmor.net/monitoring/configure-and-fix-denial/" target="_blank" rel="noopener noreferrer">fix a denial</a> when a program breaks.</li>
+          <li>The <a href="https://apparmor.net/getting-started/cheatsheet/" target="_blank" rel="noopener noreferrer">command cheat sheet</a> when you want the tools on one page, and the <a href="https://apparmor.net/reference/glossary/" target="_blank" rel="noopener noreferrer">glossary</a> when a word escapes this list.</li>
+          <li>Your distribution’s manual: <a href="https://documentation.ubuntu.com/server/how-to/security/apparmor/index.html" target="_blank" rel="noopener noreferrer">Ubuntu</a>, <a href="https://wiki.debian.org/AppArmor" target="_blank" rel="noopener noreferrer">Debian</a>, <a href="https://doc.opensuse.org/documentation/leap/security/html/book-security/part-apparmor.html" target="_blank" rel="noopener noreferrer">openSUSE Leap</a>, or <a href="https://wiki.archlinux.org/title/AppArmor" target="_blank" rel="noopener noreferrer">Arch</a>.</li>
+          <li><a href="https://apparmor.net/about/apparmor_vs_selinux/" target="_blank" rel="noopener noreferrer">AppArmor and SELinux</a> when you want the other mandatory access control system sketched by the same project.</li>
+        </ol>
+        <p>The user-space tools and the sample profiles are developed in <a href="https://gitlab.com/apparmor/apparmor" target="_blank" rel="noopener noreferrer">the AppArmor project on GitLab</a>. Bug reports belong there or with your distribution, depending on whether you are looking at upstream policy or a packaged profile.</p>
+
+        <h2 id="sources">Sources</h2>
+        <p>Checked against the upstream manuals and against AppArmor parser 4.0.1 on Linux Mint 22.3, which reports <code>aa-enabled</code> as <code>Yes</code>. The practice profile was parsed with <code>apparmor_parser -Q -K</code>, which checks the file and leaves the kernel unchanged. Package names and log text vary by release. The check section is there so you can stop when the machine in front of you disagrees with a default.</p>
+        <ul class="sources">
+          <li><a href="https://apparmor.net/" target="_blank" rel="noopener noreferrer">AppArmor documentation</a>. What AppArmor is, MAC beside DAC, kernel 2.6.36, the shape of a denial, and where to go next.</li>
+          <li><a href="https://docs.kernel.org/admin-guide/LSM/apparmor.html" target="_blank" rel="noopener noreferrer">AppArmor in the kernel admin guide</a>. Profiles loaded from user space, and unconfined as ordinary DAC.</li>
+          <li><a href="https://gitlab.com/apparmor/apparmor" target="_blank" rel="noopener noreferrer">AppArmor user-space project</a>. The project’s description of confinement in addition to DAC, including for the superuser, and the source of the tools.</li>
+          <li><a href="https://apparmor.net/profiles/profile-types-and-syntax/" target="_blank" rel="noopener noreferrer">Profile types and syntax</a>. Names, attachment, complain and enforce, includes.</li>
+          <li><a href="https://apparmor.net/man/apparmor.d/" target="_blank" rel="noopener noreferrer"><code>apparmor.d</code> manual</a>. The policy language, including the feature ABI warning.</li>
+          <li><a href="https://gitlab.com/apparmor/apparmor/-/wikis/QuickProfileLanguage" target="_blank" rel="noopener noreferrer">Quick profile language</a>. A compact reference, including write implying create and delete.</li>
+          <li><a href="https://apparmor.net/profiles/profiles-abstractions/" target="_blank" rel="noopener noreferrer">Abstractions</a> and <a href="https://apparmor.net/profiles/Policy_Layout/" target="_blank" rel="noopener noreferrer">policy layout</a>. Shared rules, <code>local/</code>, <code>disable/</code>, and <code>force-complain/</code>.</li>
+          <li><a href="https://apparmor.net/man/apparmor_parser/" target="_blank" rel="noopener noreferrer"><code>apparmor_parser</code></a>, <a href="https://apparmor.net/man/aa-exec/" target="_blank" rel="noopener noreferrer"><code>aa-exec</code></a>, <a href="https://apparmor.net/man/aa-status/" target="_blank" rel="noopener noreferrer"><code>aa-status</code></a>, <a href="https://apparmor.net/man/aa-enabled/" target="_blank" rel="noopener noreferrer"><code>aa-enabled</code></a>, <a href="https://apparmor.net/man/aa-complain/" target="_blank" rel="noopener noreferrer"><code>aa-complain</code></a>, <a href="https://apparmor.net/man/aa-enforce/" target="_blank" rel="noopener noreferrer"><code>aa-enforce</code></a>, <a href="https://apparmor.net/man/aa-genprof/" target="_blank" rel="noopener noreferrer"><code>aa-genprof</code></a>, and <a href="https://apparmor.net/man/aa-logprof/" target="_blank" rel="noopener noreferrer"><code>aa-logprof</code></a>.</li>
+          <li><a href="https://gitlab.com/apparmor/apparmor/-/wikis/unprivileged_unconfined_restriction" target="_blank" rel="noopener noreferrer">Unprivileged unconfined restrictions</a>. Why the practice enters the profile with <code>sudo</code>, and what <code>//&amp;unconfined</code> means.</li>
+          <li><a href="https://apparmor.net/getting-started/confine-your-application/" target="_blank" rel="noopener noreferrer">Confine an application</a> and <a href="https://apparmor.net/getting-started/generate-with-aa-genprof/" target="_blank" rel="noopener noreferrer">generate profiles with aa-genprof</a>. The next tutorials after this chapter, including the openSUSE package line used above.</li>
+          <li><a href="https://apparmor.net/monitoring/denial_quick_guide/" target="_blank" rel="noopener noreferrer">Denial quick guide</a>, <a href="https://apparmor.net/monitoring/configure-and-fix-denial/" target="_blank" rel="noopener noreferrer">configure and fix a denial</a>, and <a href="https://apparmor.net/monitoring/AppArmor_Failures/" target="_blank" rel="noopener noreferrer">troubleshooting</a>.</li>
+          <li><a href="https://documentation.ubuntu.com/server/how-to/security/apparmor/index.html" target="_blank" rel="noopener noreferrer">Ubuntu Server: AppArmor</a>. Default-on, profile location, and <code>apparmor-utils</code>.</li>
+          <li><a href="https://wiki.debian.org/AppArmor" target="_blank" rel="noopener noreferrer">Debian wiki: AppArmor</a>.</li>
+          <li><a href="https://doc.opensuse.org/documentation/leap/security/html/book-security/part-apparmor.html" target="_blank" rel="noopener noreferrer">openSUSE Leap security guide: AppArmor</a>.</li>
+          <li><a href="https://news.opensuse.org/2025/02/13/tw-plans-to-adopt-selinux-as-default/" target="_blank" rel="noopener noreferrer">openSUSE News, 13 February 2025</a>. Tumbleweed’s installer default moved to SELinux. Existing systems were not migrated.</li>
+          <li><a href="https://wiki.archlinux.org/title/AppArmor" target="_blank" rel="noopener noreferrer">Arch wiki: AppArmor</a>.</li>
+          <li><a href="https://docs.fedoraproject.org/en-US/quick-docs/selinux-getting-started/" target="_blank" rel="noopener noreferrer">Fedora: getting started with SELinux</a>, for machines whose check shows SELinux.</li>
+          <li><a href="https://apparmor.net/about/distros/" target="_blank" rel="noopener noreferrer">Distributions and ports</a>, <a href="https://apparmor.net/about/apparmor_vs_selinux/" target="_blank" rel="noopener noreferrer">AppArmor and SELinux</a>, <a href="https://apparmor.net/about/lsm_introduction/" target="_blank" rel="noopener noreferrer">where LSMs fit</a>, <a href="https://apparmor.net/getting-started/cheatsheet/" target="_blank" rel="noopener noreferrer">cheat sheet</a>, and <a href="https://apparmor.net/reference/glossary/" target="_blank" rel="noopener noreferrer">glossary</a>.</li>
+        </ul>
+        <p><a href="#content">Back to the top</a></p>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <p>A beginner’s Linux security guide. Chapter 03, AppArmor. Public domain under <a href="https://github.com/EatPowerNode/Security-Guide/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">CC0 1.0</a>. Source on <a href="https://github.com/EatPowerNode/Security-Guide" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Type is Fraunces, Literata, Outfit, and IBM Plex Mono, served from this site under the SIL Open Font License.</p>
+  </footer>
+</body>
+</html>
